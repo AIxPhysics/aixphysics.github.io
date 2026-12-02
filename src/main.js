@@ -3,6 +3,7 @@ import initialLabData from 'virtual:lab-content';
 let labData = initialLabData;
 let activeMemberFilter = 'all';
 let isVideoPaused = false;
+const activePortraitIndexMap = {};
 
 const ROLE_LABELS = {
   pi: '课题组负责人 · PI',
@@ -90,10 +91,76 @@ function renderAvatar(member) {
 function renderLinks(member) {
   const items = [];
   if (member.email) items.push(`<a class="swiss-link" href="mailto:${escapeHtml(member.email)}">EMAIL ↗</a>`);
-  if (member.scholar) items.push(`<a class="swiss-link" href="${escapeHtml(member.scholar)}" target="_blank" rel="noopener">SCHOLAR ↗</a>`);
+  if (member.website) items.push(`<a class="swiss-link" href="${escapeHtml(member.website)}" target="_blank" rel="noopener">西电教师主页 ↗</a>`);
+  if (member.scholar) items.push(`<a class="swiss-link" href="${escapeHtml(member.scholar)}" target="_blank" rel="noopener">GOOGLE SCHOLAR ↗</a>`);
   if (member.github) items.push(`<a class="swiss-link" href="${escapeHtml(member.github)}" target="_blank" rel="noopener">GITHUB ↗</a>`);
-  if (member.website) items.push(`<a class="swiss-link" href="${escapeHtml(member.website)}" target="_blank" rel="noopener">WEBSITE ↗</a>`);
   return items.join('');
+}
+
+function renderPiPhotoColumn(pi) {
+  const variants = Array.isArray(pi.portraitVariants) && pi.portraitVariants.length > 0
+    ? pi.portraitVariants
+    : pi.avatarUrl
+      ? [{ label: '官方肖像', url: pi.avatarUrl }]
+      : [];
+
+  const currentIdx = Math.min(activePortraitIndexMap[pi.id] || 0, Math.max(variants.length - 1, 0));
+  const currentVariant = variants[currentIdx];
+
+  if (!currentVariant) {
+    return `<div class="pi-photo-column"><div class="pi-photo">${renderAvatar(pi)}</div></div>`;
+  }
+
+  // 预加载其余风格图片，确保点击切换零延迟瞬时响应
+  variants.forEach((v) => {
+    const preloadImg = new Image();
+    preloadImg.src = assetUrl(v.url);
+  });
+
+  return `
+    <div class="pi-photo-column" data-pi-portrait-root="${escapeHtml(pi.id)}">
+      <div class="pi-photo">
+        <img
+          data-pi-img="${escapeHtml(pi.id)}"
+          src="${escapeHtml(assetUrl(currentVariant.url))}"
+          alt="${escapeHtml(pi.name)}"
+        />
+        ${
+          variants.length > 1
+            ? `<span class="pi-edition-badge" data-pi-badge="${escapeHtml(pi.id)}">STYLE 0${currentIdx + 1} // ${escapeHtml(currentVariant.label)}</span>`
+            : ''
+        }
+      </div>
+      ${
+        variants.length > 1
+          ? `
+        <div class="pi-style-switcher" role="tablist" aria-label="切换学者肖像风格">
+          ${variants
+            .map(
+              (v, i) => `
+            <button
+              class="pi-style-btn ${i === currentIdx ? 'active' : ''}"
+              type="button"
+              data-pi-switch="${escapeHtml(pi.id)}"
+              data-variant-idx="${i}"
+              data-variant-url="${escapeHtml(assetUrl(v.url))}"
+              data-variant-label="${escapeHtml(v.label)}"
+            >
+              ${escapeHtml(v.label)}
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+        <div class="pi-style-hint">
+          <span>PORTRAIT EDITIONS</span>
+          <span>点击上方按钮可切换肖像风格</span>
+        </div>
+      `
+          : ''
+      }
+    </div>
+  `;
 }
 
 function getFilteredMembers(regularMembers) {
@@ -327,7 +394,7 @@ function buildGalleryHtml() {
           .map(
             (pi) => `
           <div class="pi-editorial reveal">
-            <div class="pi-photo">${renderAvatar(pi)}</div>
+            ${renderPiPhotoColumn(pi)}
             <div>
               <div class="pi-kicker">PRINCIPAL INVESTIGATOR // 课题组负责人</div>
               <h3 class="pi-name">
@@ -665,6 +732,35 @@ function bindEvents() {
 
   document.querySelectorAll('[data-member-id]').forEach((el) => {
     el.addEventListener('click', () => showMemberDrawer(el.dataset.memberId));
+  });
+
+  // 大老板多风格肖像丝滑切换
+  document.querySelectorAll('[data-pi-switch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const piId = btn.dataset.piSwitch;
+      const idx = Number(btn.dataset.variantIdx || 0);
+      const nextUrl = btn.dataset.variantUrl;
+      const nextLabel = btn.dataset.variantLabel;
+      if (activePortraitIndexMap[piId] === idx) return;
+      activePortraitIndexMap[piId] = idx;
+
+      const root = document.querySelector(`[data-pi-portrait-root="${piId}"]`);
+      const img = document.querySelector(`[data-pi-img="${piId}"]`);
+      const badge = document.querySelector(`[data-pi-badge="${piId}"]`);
+      root?.querySelectorAll('[data-pi-switch]').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.variantIdx) === idx);
+      });
+
+      if (img && nextUrl) {
+        img.classList.add('switching');
+        setTimeout(() => {
+          img.src = nextUrl;
+          if (badge) badge.textContent = `STYLE 0${idx + 1} // ${nextLabel}`;
+          img.onload = () => img.classList.remove('switching');
+          setTimeout(() => img.classList.remove('switching'), 120);
+        }, 140);
+      }
+    });
   });
 
   document.querySelectorAll('#memberFilters [data-filter]').forEach((btn) => {

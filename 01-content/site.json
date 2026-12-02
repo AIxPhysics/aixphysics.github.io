@@ -1,7 +1,7 @@
 {
   "brand": "AI × PHYSICS",
-  "labName": "物理智能与自主系统课题组",
-  "labSubtitle": "Physical Intelligence & Autonomous Systems",
+  "labName": "西安电子科技大学 · 物理智能与智能汽车电子团队",
+  "labSubtitle": "Xidian University · AI + Physics Research Initiative",
   "hero": {
     "eyebrow": "AI + PHYSICS RESEARCH INITIATIVE",
     "titleLine1": "以物理第一性原理",
@@ -45,8 +45,8 @@
   "joinUs": {
     "title": "诚邀对物理与智能交叉充满热忱的同行者",
     "description": "课题组常年招收具有自动化、车辆工程、计算机视觉、物理、电子信息及机器人学背景的博士后、博士生、硕士生与本科科研实习生。",
-    "email": "contact@ai-physics-lab.org",
-    "address": "智能网联与前沿交叉学科楼 B 座 4 层",
+    "email": "jiangwen@mail.xidian.edu.cn",
+    "address": "西安电子科技大学（西安本部科技楼 / 杭州研究院）",
     "github": "https://github.com/MrJQ-Huang/AI-Physics-homepage"
   }
 }

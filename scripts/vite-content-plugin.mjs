@@ -220,10 +220,25 @@ function loadAllContent(rootDir) {
   const site = fs.existsSync(sitePath) ? JSON.parse(fs.readFileSync(sitePath, 'utf-8')) : {};
   const resources = loadCollection(path.join(contentDir, 'resources'));
   const moments = loadCollection(path.join(contentDir, 'moments'));
-  const members = loadCollection(path.join(contentDir, 'members'), (item) => ({
-    ...item,
-    avatarUrl: resolveMemberAvatar(item.id, item.avatar, avatarsDir),
-  }));
+  const members = loadCollection(path.join(contentDir, 'members'), (item) => {
+    // 支持可切换多风格肖像列表 (格式: "标签名|文件名.jpg")
+    const portraitVariants = Array.isArray(item.portraits)
+      ? item.portraits
+          .map((entry) => {
+            const [label, file] = String(entry).split('|').map((s) => s.trim());
+            if (!label || !file) return null;
+            const url = resolveMemberAvatar(item.id, file, avatarsDir);
+            return url ? { label, url } : null;
+          })
+          .filter(Boolean)
+      : [];
+
+    return {
+      ...item,
+      avatarUrl: portraitVariants[0]?.url || resolveMemberAvatar(item.id, item.avatar, avatarsDir),
+      portraitVariants,
+    };
+  });
 
   return {
     site,
