@@ -1,0 +1,15 @@
+{
+  "name": "ai-physics-homepage",
+  "private": true,
+  "version": "1.0.0",
+  "description": "AI + Physics 物理智能与自主系统课题组门户网站",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173 --host",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --host"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}
