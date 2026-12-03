@@ -5,6 +5,8 @@ let activeMemberFilter = 'all';
 let isVideoPaused = false;
 let currentCaptchaId = '';
 let isSubmittingOnline = false;
+let lastBackendUpdatedAt = 0;
+let lastBackendSyncTick = 0;
 const activePortraitIndexMap = {};
 const toggledAltAvatarMap = {};
 const staticMembersById = Object.fromEntries(
@@ -1039,17 +1041,27 @@ async function loadCaptcha() {
   }
 }
 
-async function syncApprovedMembersFromBackend() {
+async function syncApprovedMembersFromBackend(silentCheck = false) {
   const apiBase = getApiBaseUrl();
   if (!apiBase) return;
+  const now = Date.now();
+  if (silentCheck && now - lastBackendSyncTick < 2500) return;
+  lastBackendSyncTick = now;
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 4500);
   try {
-    const resp = await fetch(`${apiBase}/api/v1/public/members`, { signal: ctrl.signal });
+    const resp = await fetch(`${apiBase}/api/v1/public/members`, {
+      signal: ctrl.signal,
+      cache: 'no-store',
+    });
     clearTimeout(timer);
     if (!resp.ok) return;
     const data = await resp.json();
-    if (!Array.isArray(data.members) || data.members.length === 0) return;
+    if (!Array.isArray(data.members) || (data.members.length === 0 && !data.updatedAt)) return;
+    if (silentCheck && data.updatedAt && data.updatedAt === lastBackendUpdatedAt) return;
+    lastBackendUpdatedAt = data.updatedAt || now;
+
     const normalized = data.members.map((m) => {
       const staticRef = staticMembersById[m.id];
       const fixUrl = (u, staticUrl) => {
@@ -1087,7 +1099,17 @@ async function syncApprovedMembersFromBackend() {
 }
 
 renderApp(false);
-syncApprovedMembersFromBackend();
+syncApprovedMembersFromBackend(false);
+
+// 当管理员在后台上下线成员后切回门户标签页时，自动无感拉取最新状态（无需手动按 F5）
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    syncApprovedMembersFromBackend(true);
+  }
+});
+window.addEventListener('focus', () => {
+  syncApprovedMembersFromBackend(true);
+});
 
 if (import.meta.hot) {
   import.meta.hot.on('lab-content-update', (freshData) => {

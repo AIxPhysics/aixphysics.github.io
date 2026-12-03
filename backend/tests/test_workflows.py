@@ -205,3 +205,83 @@ def test_seed_import_original_data_and_wal(settings):
     with TestClient(app, client=("127.0.0.1", 45000)) as client:
         assert len(client.get("/api/v1/public/members").json()["members"]) == 9
     assert all(path.read_bytes() == data for path, data in originals.items())
+
+
+def test_link_status_override_and_frontend_github_sync(client, monkeypatch):
+    import base64
+
+    assert login(client).status_code == 200
+    created = client.post(ADMIN + "/members", files={
+        "profile": (None, json.dumps({**PROFILE, "id": "link-check"})),
+        "avatarFile": ("portrait.jpg", picture(), "image/jpeg"),
+    })
+    assert created.status_code == 201
+
+    # 默认 probe=false 本地快速统计
+    fast = client.get(ADMIN + "/link-status?probe=false").json()
+    assert fast["backendPublicUrl"] == "https://public.example"
+    assert fast["stats"]["activeMembers"] == 1
+
+    # 非法带路径 URL 校验拦截
+    assert client.put(ADMIN + "/link-config", json={
+        "publicBaseUrl": "https://api.fixed-domain.cn/subpath",
+        "frontendPortalUrl": "https://mrjq-huang.github.io/AI-Physics-homepage/",
+    }).status_code == 422
+
+    # 模拟探测：先返回旧隧道导致 mismatch，随后一键推送同步至 GitHub
+    remote_site = {"brand": "AI × PHYSICS", "apiBaseUrl": "https://old-random.trycloudflare.com"}
+
+    def fake_probe(url, headers=None, timeout=3.5):
+        if url.endswith("/api/v1/health"):
+            return 200, {"status": "ok"}, 18
+        if "contents/01-content/site.json" in url or "raw.githubusercontent.com" in url:
+            if "api.github.com" in url:
+                encoded = base64.b64encode(json.dumps(remote_site).encode("utf-8")).decode("ascii")
+                return 200, {"content": encoded}, 25
+            return 200, remote_site, 22
+        raise AssertionError(f"unexpected url: {url}")
+
+    monkeypatch.setattr(sync, "probe_url_json", fake_probe)
+
+    updated_cfg = client.put(ADMIN + "/link-config", json={
+        "publicBaseUrl": "https://api.fixed-domain.cn",
+        "frontendPortalUrl": "https://mrjq-huang.github.io/AI-Physics-homepage/",
+        "githubPat": "ghp_test_token_123",
+    })
+    assert updated_cfg.status_code == 200
+    report = updated_cfg.json()
+    assert report["syncState"] == "mismatch"
+    assert report["domainType"] == "custom_domain"
+    assert report["githubPatConfigured"] is True
+
+    # 验证公开成员接口的头像域名已热更新，无需重启服务
+    pub_members = client.get("/api/v1/public/members").json()["members"]
+    assert pub_members[0]["avatarUrl"].startswith("https://api.fixed-domain.cn/api/v1/files/public/")
+
+    # 验证一键将新后端地址推送至前端 GitHub 仓库 site.json
+    git_calls = []
+    git_replies = iter([
+        {"object": {"sha": "head-sha"}},
+        {"tree": {"sha": "tree-sha"}},
+        {"sha": "new-tree-sha"},
+        {"sha": "commit-999"},
+        {},
+    ])
+
+    def fake_github(_settings, method, path, data=None):
+        git_calls.append((method, path, data))
+        return next(git_replies)
+
+    monkeypatch.setattr(sync, "github", fake_github)
+    sync_resp = client.post(ADMIN + "/link-sync-frontend")
+    assert sync_resp.status_code == 200, sync_resp.text
+    sync_body = sync_resp.json()
+    assert sync_body["changed"] is True
+    assert sync_body["newApiBaseUrl"] == "https://api.fixed-domain.cn"
+    pushed_json = json.loads(git_calls[2][2]["tree"][0]["content"])
+    assert pushed_json["apiBaseUrl"] == "https://api.fixed-domain.cn"
+    remote_site["apiBaseUrl"] = "https://api.fixed-domain.cn"
+
+    after_sync = client.get(ADMIN + "/link-status?probe=true").json()
+    assert after_sync["syncState"] == "synced"
+

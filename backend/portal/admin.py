@@ -10,10 +10,12 @@ from starlette.concurrency import run_in_threadpool
 
 from .content import (MIME, apply_member, member_view, new_files, normalize_avatar, remove_pending,
                       submission_view, validate_references)
-from .db import Audit, Config, Member, Submission, audit, touch_members, write_session
-from .schemas import AdminProfile, FileName, InviteChange, Login, MemberCreate, PasswordChange, ReviewProfile
+from .db import Audit, Config, LinkConfig, Member, Submission, audit, touch_members, write_session
+from .schemas import (AdminProfile, FileName, InviteChange, LinkConfigUpdate, Login,
+                      MemberCreate, PasswordChange, ReviewProfile)
 from .security import APIError, COOKIE, SESSION_SECONDS, check_session, hash_secret, login, matches
-from .sync import enqueue_sync
+from .sync import (effective_settings, enqueue_sync, get_or_init_link_config,
+                   inspect_link_status, push_api_url_to_github)
 from .transport import form_parts, json_object
 
 router = APIRouter()
@@ -188,7 +190,7 @@ def approve(identifier: str, request: Request, actor: Admin):
         item.avatar = None
         touch_members(db, now)
         audit(db, now, ip, "submission.approved", identifier, actor)
-        if request.app.state.settings.github_pat:
+        if effective_settings(engine, request.app.state.settings).github_pat:
             enqueue_sync(db, member)
     if old:
         remove_pending(storage / "pending" / old)
@@ -292,7 +294,47 @@ def delete_member(identifier: str, request: Request, actor: Admin):
 
 @api.get("/settings")
 def settings(request: Request, actor: Admin):
-    result = {"username": actor, "githubSyncEnabled": bool(request.app.state.settings.github_pat)}
+    engine = request.app.state.engine
+    eff = effective_settings(engine, request.app.state.settings)
+    result = {
+        "username": actor,
+        "githubSyncEnabled": bool(eff.github_pat),
+        "publicBaseUrl": eff.public_base,
+    }
+    return JSONResponse(result, headers=NO_STORE)
+
+
+@api.get("/link-status")
+def link_status(request: Request, _actor: Admin, probe: bool = Query(default=True)):
+    engine = request.app.state.engine
+    report = inspect_link_status(engine, request.app.state.settings, probe=probe)
+    return JSONResponse(report, headers=NO_STORE)
+
+
+@api.put("/link-config")
+def update_link_config(payload: LinkConfigUpdate, request: Request, actor: Admin):
+    engine, _, ip, now = resources(request)
+    with write_session(engine) as db:
+        row = get_or_init_link_config(db, request.app.state.settings)
+        row.public_base_override = payload.publicBaseUrl
+        row.frontend_portal_url = payload.frontendPortalUrl
+        if payload.githubPat is not None:
+            row.github_pat_override = payload.githubPat
+        row.updated_at = int(now * 1000)
+        audit(db, now, ip, "settings.link_updated", payload.publicBaseUrl or "(default)", actor)
+    report = inspect_link_status(engine, request.app.state.settings, probe=True)
+    return JSONResponse(report, headers=NO_STORE)
+
+
+@api.post("/link-sync-frontend")
+def sync_frontend_api_url(request: Request, actor: Admin):
+    engine, _, ip, now = resources(request)
+    try:
+        result = push_api_url_to_github(engine, request.app.state.settings, now, ip, actor)
+    except ValueError as exc:
+        raise APIError(400, "VALIDATION_ERROR", str(exc)) from exc
+    except Exception as exc:
+        raise APIError(502, "SYNC_FAILED", f"推送至 GitHub 失败：{exc}") from exc
     return JSONResponse(result, headers=NO_STORE)
 
 

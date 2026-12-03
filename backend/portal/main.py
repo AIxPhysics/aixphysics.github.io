@@ -21,7 +21,7 @@ from .content import MAX_AVATAR, MIME, member_view, new_files, startup
 from .db import Config, Member, Submission, audit, make_engine, write_session
 from .schemas import FileName, Profile, PublicProfile
 from .security import APIError, NetworkBoundary, consume_captcha, issue_captcha, matches
-from .sync import sync_loop
+from .sync import effective_settings, sync_loop
 from .transport import BodyLimit, form_parts
 
 
@@ -33,7 +33,7 @@ def create_app(settings=None, clock=time.time):
     async def lifespan(app):
         await run_in_threadpool(startup, engine, settings, clock())
         stopped = asyncio.Event()
-        task = asyncio.create_task(sync_loop(engine, settings, clock, stopped)) if settings.github_pat else None
+        task = asyncio.create_task(sync_loop(engine, settings, clock, stopped))
         try:
             yield
         finally:
@@ -81,7 +81,8 @@ def create_app(settings=None, clock=time.time):
 
     @app.get("/api/v1/public/members")
     def public_members(request: Request):
-        base = settings.public_base or str(request.base_url).rstrip("/")
+        eff = effective_settings(engine, request.app.state.settings)
+        base = eff.public_base or str(request.base_url).rstrip("/")
         with Session(engine) as db:
             rows = db.scalars(select(Member).where(Member.is_active).order_by(Member.order, Member.id))
             members = [member_view(row, base) for row in rows]
@@ -90,7 +91,7 @@ def create_app(settings=None, clock=time.time):
         etag = '"' + hashlib.sha256(body).hexdigest() + '"'
         candidates = {value.strip().removeprefix("W/") for value in
                       request.headers.get("if-none-match", "").split(",")}
-        headers = {"ETag": etag, "Cache-Control": "public, no-cache"}
+        headers = {"ETag": etag, "Cache-Control": "no-cache, max-age=0, must-revalidate"}
         if etag in candidates or "*" in candidates:
             return Response(status_code=304, headers=headers)
         return Response(body, headers=headers, media_type="application/json")

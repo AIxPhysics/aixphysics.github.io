@@ -3,43 +3,159 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI × Physics | 门户管理</title>
+  <title>AI × Physics | 门户管理中枢</title>
   <link rel="stylesheet" href="/admin/assets/admin.css">
   <script src="/admin/assets/admin.js" defer></script>
 </head>
 <body>
-  <header>
-    <div class="brand"><span class="mark">×</span><div><strong>AI × Physics</strong><small>课题组门户管理</small></div></div>
-    <button type="button" id="logout" class="secondary" hidden>退出登录</button>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-copy">
+          <div class="brand-row">
+            <strong>AI × PHYSICS</strong>
+            <span class="brand-code">STUDIO CONSOLE</span>
+          </div>
+          <small>西安电子科技大学 · 物理智能与智能汽车电子团队门户管理中枢</small>
+        </div>
+      </div>
+
+      <div class="topbar-actions" id="topbar-actions" hidden>
+        <button type="button" id="header-link-pill" class="link-pill state-unknown" title="点击查看前后端链路与固定域名同步状态">
+          <span class="status-dot"></span>
+          <span id="header-link-text">链路检测中…</span>
+        </button>
+        <a id="open-portal-link" class="ghost-btn" href="https://mrjq-huang.github.io/AI-Physics-homepage/" target="_blank" rel="noopener">
+          公开门户 ↗
+        </a>
+        <span id="admin-badge" class="admin-chip">admin</span>
+        <button type="button" id="logout" class="secondary-btn">退出</button>
+      </div>
+    </div>
   </header>
-  <main>
-    <div id="notice" role="status" aria-live="polite" hidden></div>
-    <section id="signin" class="card login" hidden>
-      <h1>管理员登录</h1>
-      <form id="login-form">
-        <label>账号<input name="username" autocomplete="username" required maxlength="100"></label>
-        <label>密码<input name="password" autocomplete="current-password" type="password" required maxlength="200"></label>
-        <label>验证码结果
-          <span class="captcha"><input name="captchaCode" inputmode="numeric" autocomplete="off" required maxlength="32">
-          <button id="captcha-refresh" type="button" title="刷新验证码"><img id="captcha" alt="算术验证码"><span>刷新</span></button></span>
-        </label>
-        <button type="submit">登录</button>
-      </form>
+
+  <main class="shell">
+    <!-- 登录视图 -->
+    <section id="signin" class="login-wrap" hidden>
+      <div class="login-card">
+        <div class="swiss-kicker">ZEROTIER LAN PROTECTED // 内网管理鉴权</div>
+        <h1>管理员登录</h1>
+        <p class="login-sub">本管理台仅在 ZeroTier 局域网与受信任内网开放，公网隧道已物理隔离拦截。</p>
+
+        <div id="login-alert" class="inline-alert error" role="alert" hidden></div>
+
+        <form id="login-form" class="login-form">
+          <label class="field">
+            <span>管理员账号</span>
+            <input name="username" autocomplete="username" placeholder="请输入管理员账号" required maxlength="100">
+          </label>
+          <label class="field">
+            <span>登录密码</span>
+            <input name="password" autocomplete="current-password" type="password" placeholder="请输入管理员密码" required maxlength="200">
+          </label>
+          <label class="field">
+            <span>安全算术验证码</span>
+            <span class="captcha-group">
+              <input name="captchaCode" inputmode="numeric" autocomplete="off" placeholder="计算右侧结果" required maxlength="32">
+              <button id="captcha-refresh" type="button" class="captcha-box" title="点击刷新验证码">
+                <img id="captcha" alt="算术验证码">
+                <span class="captcha-hint">刷新</span>
+              </button>
+            </span>
+          </label>
+          <button type="submit" class="primary-btn full-btn">验证并进入管理中枢</button>
+        </form>
+      </div>
     </section>
-    <section id="console" hidden>
-      <nav aria-label="管理模块">
-        <button data-tab="submissions">成员申请</button><button data-tab="members">成员管理</button>
-        <button data-tab="settings">安全设置</button><button data-tab="audit-logs">审计日志</button>
-      </nav>
-      <div id="panel" class="card"></div>
+
+    <!-- 主控制台视图 -->
+    <section id="console" class="workspace" hidden>
+      <!-- 顶部实时概览指标栏 -->
+      <div class="kpi-grid" id="kpi-strip">
+        <button type="button" class="kpi-card" data-jump-tab="members" data-jump-filter="active">
+          <span class="kpi-label">LIVE ON PORTAL // 主页在展学者</span>
+          <strong class="kpi-value" id="kpi-active">—</strong>
+          <span class="kpi-foot">实时对外公开展示</span>
+        </button>
+
+        <button type="button" class="kpi-card" data-jump-tab="members" data-jump-filter="offline">
+          <span class="kpi-label">ARCHIVED // 已下线隐藏</span>
+          <strong class="kpi-value" id="kpi-offline">—</strong>
+          <span class="kpi-foot">保留档案 · 主页不显示</span>
+        </button>
+
+        <button type="button" class="kpi-card" data-jump-tab="submissions">
+          <span class="kpi-label">PENDING // 待审核申请</span>
+          <strong class="kpi-value" id="kpi-pending">—</strong>
+          <span class="kpi-foot" id="kpi-pending-foot">成员自助提交队列</span>
+        </button>
+
+        <button type="button" class="kpi-card" data-jump-tab="link">
+          <span class="kpi-label">GATEWAY SYNC // 前后端链路</span>
+          <strong class="kpi-value kpi-status-text" id="kpi-sync">检测中</strong>
+          <span class="kpi-foot" id="kpi-sync-foot">点击查看隧道与域名绑定</span>
+        </button>
+      </div>
+
+      <!-- 模块导航栏 -->
+      <div class="nav-bar">
+        <nav class="module-tabs" aria-label="管理模块">
+          <button type="button" data-tab="members">
+            <span>成员管理</span>
+            <span class="tab-badge" id="badge-members">0</span>
+          </button>
+          <button type="button" data-tab="submissions">
+            <span>成员申请审核</span>
+            <span class="tab-badge alert" id="badge-submissions" hidden>0</span>
+          </button>
+          <button type="button" data-tab="link">
+            <span>链路与域名同步</span>
+            <span class="tab-dot" id="badge-link-dot"></span>
+          </button>
+          <button type="button" data-tab="settings">
+            <span>安全与口令</span>
+          </button>
+          <button type="button" data-tab="audit-logs">
+            <span>安全审计日志</span>
+          </button>
+        </nav>
+
+        <div class="sync-indicator" id="bg-sync-indicator" hidden>
+          <span class="spinner-xs"></span>
+          <span>同步中…</span>
+        </div>
+      </div>
+
+      <!-- 动态主面板（无闪烁原地更新） -->
+      <div id="panel" class="panel-surface"></div>
     </section>
-    <dialog id="editor">
-      <form id="editor-form">
-        <div class="dialog-heading"><h2 id="editor-title"></h2><button type="button" id="close-editor" class="secondary">关闭</button></div>
-        <div id="fields" class="fields"></div>
-        <div class="actions"><button type="submit" id="save">保存</button></div>
+
+    <!-- 成员与待审档案编辑弹窗 -->
+    <dialog id="editor" class="swiss-dialog">
+      <form id="editor-form" class="dialog-form">
+        <div class="dialog-header">
+          <div>
+            <div class="swiss-kicker" id="editor-kicker">MEMBER PROFILE EDITOR</div>
+            <h2 id="editor-title">编辑成员档案</h2>
+          </div>
+          <button type="button" id="close-editor" class="icon-btn" aria-label="关闭">✕</button>
+        </div>
+
+        <div class="dialog-body">
+          <div id="fields" class="fields-grid"></div>
+          <div id="editor-error" class="inline-alert error" role="alert" hidden></div>
+        </div>
+
+        <div class="dialog-footer">
+          <button type="button" id="cancel-editor" class="secondary-btn">取消</button>
+          <button type="submit" id="save" class="primary-btn">保存更改</button>
+        </div>
       </form>
     </dialog>
   </main>
+
+  <!-- 右下角无感悬浮通知栈 -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
 </body>
 </html>

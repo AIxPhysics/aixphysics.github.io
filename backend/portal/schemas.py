@@ -87,3 +87,32 @@ class InviteChange(BaseModel):
 class PasswordChange(BaseModel):
     currentPassword: str = Field(min_length=1, max_length=200)
     newPassword: str = Field(min_length=12, max_length=200)
+
+
+class LinkConfigUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    publicBaseUrl: str = Field(default="", max_length=300)
+    frontendPortalUrl: str = Field(
+        default="https://mrjq-huang.github.io/AI-Physics-homepage/", max_length=300
+    )
+    githubPat: str | None = Field(default=None, max_length=300)
+
+    @field_validator("publicBaseUrl")
+    @classmethod
+    def check_public_origin(cls, value):
+        if value:
+            value = value.rstrip("/")
+            parsed = urlsplit(value)
+            if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                    or parsed.username or parsed.path or parsed.query or parsed.fragment):
+                raise ValueError("后端公网地址必须是根域名源（例如 https://api.example.com，不含末尾路径）")
+        return value
+
+    @field_validator("frontendPortalUrl")
+    @classmethod
+    def check_portal_url(cls, value):
+        if value:
+            parsed = urlsplit(value)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username:
+                raise ValueError("前端门户地址必须是有效的 HTTP(S) URL")
+        return value

@@ -81,6 +81,17 @@ class SyncJob(Base):
     committed: Mapped[bool] = mapped_column(default=False)
 
 
+class LinkConfig(Base):
+    __tablename__ = "portal_link_config"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_base_override: Mapped[str] = mapped_column(Text, default="")
+    frontend_portal_url: Mapped[str] = mapped_column(
+        Text, default="https://mrjq-huang.github.io/AI-Physics-homepage/"
+    )
+    github_pat_override: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[int] = mapped_column(default=0)
+
+
 def make_engine(url):
     engine = create_engine(url, connect_args={"timeout": 15, "check_same_thread": False})
 
