@@ -4,3 +4,12 @@ dist/
 .DS_Store
 Thumbs.db
 *.log
+
+# Backend runtime, secrets & local database storage
+backend/.env
+backend/.venv/
+backend/venv/
+backend/__pycache__/
+backend/.pytest_cache/
+backend/storage/
+
