@@ -39,6 +39,8 @@ const AUDIT_LABELS = {
   "settings.password_failed": "修改密码时原密码错误",
   "settings.password_changed": "更新管理员登录密码",
   "settings.link_updated": "更新公网链路与同步配置",
+  "tunnel.auto_healed": "隧道重启自动自愈同步",
+  "submission.imported_offline": "导入离线应急档案包",
   "github.sync_success": "GitHub 成员档案自动归档成功",
   "github.frontend_url_synced": "一键同步后端地址至前端 GitHub",
 };
@@ -650,7 +652,20 @@ function createMemberRow(entry, repaintRowsOnly) {
   return row;
 }
 
-/* ================= 02. 成员申请审核（原地卡片折叠动画） ================= */
+/* ================= 02. 成员申请审核（原地卡片折叠动画 + 离线应急包导入） ================= */
+
+function dataUriToBlob(dataUri) {
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUri || "");
+  if (!match) throw new Error("离线包内嵌头像格式不支持");
+  const mime = match[1];
+  const binary = window.atob(match[2].replace(/\s+/g, ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+  return { blob: new Blob([bytes], { type: mime }), ext };
+}
 
 function renderSubmissionsTab(panel, entries) {
   const prevScroll = window.scrollY;
@@ -660,9 +675,62 @@ function renderSubmissionsTab(panel, entries) {
   const titleGroup = el("div", undefined, "panel-title-group");
   titleGroup.append(
     el("h2", "成员自助提交审核中心"),
-    el("p", "成员通过公开门户验证码与内部口令提交的档案将在此排队，审批通过后即刻发布上线。")
+    el("p", "成员通过公开门户验证码与内部口令提交的档案将在此排队；若遇断网导出的 .aiphysics.json 应急包可在此一键导入。")
   );
-  head.append(titleGroup, actionBtn("刷新队列", () => switchTab("submissions", true), "secondary-btn"));
+
+  const filePicker = el("input");
+  filePicker.type = "file";
+  filePicker.accept = ".json,application/json";
+  filePicker.multiple = true;
+  filePicker.hidden = true;
+
+  const importBtn = actionBtn("↥ 导入离线应急包", () => filePicker.click(), "primary-btn");
+  filePicker.onchange = () => {
+    const files = Array.from(filePicker.files || []);
+    if (!files.length) return;
+    withBusy(importBtn, async () => {
+      let importedCount = 0;
+      for (const file of files) {
+        const rawText = await file.text();
+        let pkg;
+        try {
+          pkg = JSON.parse(rawText);
+        } catch {
+          throw new Error(`文件「${file.name}」不是有效的 JSON 应急档案包`);
+        }
+        const profileObj = pkg?.profile && typeof pkg.profile === "object" ? pkg.profile : pkg;
+        if (!profileObj || !profileObj.name || !profileObj.nameEn) {
+          throw new Error(`文件「${file.name}」缺少姓名或英文名字段`);
+        }
+        const fd = new FormData();
+        fd.set("profile", JSON.stringify(profileObj));
+        if (pkg.avatarDataUri) {
+          const { blob, ext } = dataUriToBlob(pkg.avatarDataUri);
+          fd.set("avatarFile", blob, `offline-avatar.${ext}`);
+        }
+        const created = await apiRequest(ROOT + "/submissions/import-offline", "POST", fd);
+        if (!Array.isArray(appState.submissionsByStatus.pending)) {
+          appState.submissionsByStatus.pending = [];
+        }
+        appState.submissionsByStatus.pending.unshift(created);
+        delete appState.submissionsByStatus.all;
+        importedCount += 1;
+      }
+      filePicker.value = "";
+      submissionFilter = "pending";
+      syncHeaderAndKpis();
+      renderSubmissionsTab(panel, appState.submissionsByStatus.pending || []);
+      toast(`✓ 已成功导入 ${importedCount} 份离线应急档案包，请核对后点击审批通过`);
+    });
+  };
+
+  const headControls = el("div", undefined, "panel-controls");
+  headControls.append(
+    filePicker,
+    importBtn,
+    actionBtn("刷新队列", () => switchTab("submissions", true), "secondary-btn")
+  );
+  head.append(titleGroup, headControls);
 
   const filterBar = el("div", undefined, "filter-bar");
   const pills = el("div", undefined, "pill-group");
@@ -891,7 +959,7 @@ function renderLinkTab(panel) {
     el("div", window.location.origin + "/admin", "topo-url"),
     el(
       "div",
-      `SQLite WAL 在线 · 待归档 Git 任务: ${r.stats?.pendingSyncJobs ?? 0} · Token: ${r.githubPatConfigured ? "已配置 ✓" : "未配置"}`,
+      `SQLite WAL 在线 · 隧道自愈监听: ${r.autoTunnelDetectedUrl ? "已就绪 ✓" : "待触发"} · GitHub Token: ${r.githubPatConfigured ? "已配置 ✓" : "未配置"}`,
       "topo-meta"
     )
   );

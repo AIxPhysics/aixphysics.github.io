@@ -48,11 +48,13 @@ services:
     environment:
       TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}"
       PORTAL_PUBLIC_UPSTREAM: http://172.31.92.2:8788
+      TUNNEL_STATE_FILE: /app/tunnel-state/current_url.txt
       GOMEMLIMIT: 48MiB
     user: "${PORTAL_UID:-10001}:${PORTAL_GID:-10001}"
     volumes:
       - ./deploy/run-tunnel.sh:/app/run-tunnel.sh:ro
       - ./cloudflared:/app/cloudflared:ro
+      - ./data/tunnel:/app/tunnel-state
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

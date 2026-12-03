@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import time
 from dataclasses import replace
 from urllib.error import HTTPError, URLError
@@ -75,14 +76,64 @@ def run_one(engine, settings, clock):
         audit(db, clock(), "local", "github.sync_success", job.member_id)
 
 
+QUICK_TUNNEL_RE = re.compile(r"^https://[a-z0-9-]{4,120}\.trycloudflare\.com$")
+
+
+def read_auto_tunnel_url(settings) -> str:
+    state_file = settings.storage / "tunnel" / "current_url.txt"
+    try:
+        if not state_file.is_file():
+            return ""
+        raw = state_file.read_text(encoding="utf-8").strip().rstrip("/")
+        return raw if QUICK_TUNNEL_RE.fullmatch(raw) else ""
+    except OSError:
+        return ""
+
+
+def reconcile_tunnel_url(engine, settings, clock) -> str | None:
+    """检测共享卷中由 cloudflared 重启产生的新临时隧道地址，自动热更新并可选同步至 GitHub。"""
+    try:
+        (settings.storage / "tunnel").mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    detected = read_auto_tunnel_url(settings)
+    if not detected:
+        return None
+
+    changed = False
+    now = clock()
+    with write_session(engine) as db:
+        row = get_or_init_link_config(db, settings)
+        # 若管理员已手动绑定自定义固定域名，绝不覆盖
+        if row.public_base_override and classify_domain_type(row.public_base_override) == "custom_domain":
+            return None
+        current_url = (row.public_base_override or settings.public_base or "").rstrip("/")
+        if detected != current_url:
+            row.public_base_override = detected
+            row.updated_at = int(now * 1000)
+            audit(db, now, "local", "tunnel.auto_healed", detected, "auto-healer")
+            changed = True
+
+    if changed:
+        eff = effective_settings(engine, settings)
+        if eff.github_pat:
+            try:
+                push_api_url_to_github(engine, settings, clock(), "local", "auto-healer")
+            except Exception as exc:
+                LOGGER.warning("自动推送新隧道地址至 GitHub 失败，稍后重试（%s）", type(exc).__name__)
+        return detected
+    return None
+
+
 async def sync_loop(engine, settings, clock, stopped):
     while not stopped.is_set():
         try:
+            await asyncio.to_thread(reconcile_tunnel_url, engine, settings, clock)
             eff = effective_settings(engine, settings)
             if eff.github_pat:
                 await asyncio.to_thread(run_one, engine, eff, clock)
         except (OSError, ValueError, KeyError) as error:
-            LOGGER.warning("GitHub 归档失败，稍后重试（%s）", type(error).__name__)
+            LOGGER.warning("后台同步巡检异常，稍后重试（%s）", type(error).__name__)
         try:
             await asyncio.wait_for(stopped.wait(), timeout=20)
         except TimeoutError:
@@ -158,6 +209,8 @@ def fetch_frontend_configured_api(settings, pat: str) -> tuple[str | None, str]:
 
 
 def inspect_link_status(engine, settings, probe: bool = True) -> dict:
+    reconcile_tunnel_url(engine, settings, time.time)
+    auto_tunnel_url = read_auto_tunnel_url(settings)
     with Session(engine) as db:
         row = db.get(LinkConfig, 1)
         pub_override = row.public_base_override if row else ""
@@ -216,6 +269,7 @@ def inspect_link_status(engine, settings, probe: bool = True) -> dict:
         "diagnosis": diagnosis,
         "domainType": domain_type,
         "backendPublicUrl": backend_url,
+        "autoTunnelDetectedUrl": auto_tunnel_url,
         "publicBaseOverride": pub_override,
         "envPublicBaseUrl": settings.public_base,
         "backendHealth": backend_health,

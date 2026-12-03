@@ -12,7 +12,7 @@ from .content import (MIME, apply_member, member_view, new_files, normalize_avat
                       submission_view, validate_references)
 from .db import Audit, Config, LinkConfig, Member, Submission, audit, touch_members, write_session
 from .schemas import (AdminProfile, FileName, InviteChange, LinkConfigUpdate, Login,
-                      MemberCreate, PasswordChange, ReviewProfile)
+                      MemberCreate, MemberId, PasswordChange, Profile, ReviewProfile)
 from .security import APIError, COOKIE, SESSION_SECONDS, check_session, hash_secret, login, matches
 from .sync import (effective_settings, enqueue_sync, get_or_init_link_config,
                    inspect_link_status, push_api_url_to_github)
@@ -95,6 +95,57 @@ def list_submissions(request: Request, _actor: Admin,
             if target and target.avatar and not entry["avatarUrl"]:
                 entry["avatarUrl"] = f"/api/v1/admin/media/{target.avatar}"
     return JSONResponse({"submissions": output}, headers=NO_STORE)
+
+
+@api.post("/submissions/import-offline", status_code=201)
+async def import_offline_submission(request: Request, actor: Admin):
+    """管理员一键导入学生在断联期间导出的应急离线档案包（multipart: profile JSON + 可选 avatarFile）。"""
+    import json
+    from pydantic import TypeAdapter
+
+    image = None
+    async with form_parts(request) as (fields, upload):
+        raw = fields.get("profile", "")
+        try:
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError("expected object")
+        except ValueError as error:
+            raise APIError(422, "VALIDATION_ERROR", "离线应急包 JSON 内容无效") from error
+
+        target_raw = parsed.pop("targetMemberId", None) or fields.get("targetMemberId") or None
+        target_id = TypeAdapter(MemberId | None).validate_python(target_raw)
+        profile = Profile.model_validate(parsed)
+        if upload:
+            image = await run_in_threadpool(normalize_avatar, upload.file)
+
+    return await run_in_threadpool(
+        save_imported_submission, request, actor, profile, target_id, image
+    )
+
+
+def save_imported_submission(request, actor, profile: Profile, target_id: str | None, image):
+    engine, storage, ip, now = resources(request)
+    identifier = str(uuid4())
+    with new_files() as add_file, write_session(engine) as db:
+        if target_id and not db.get(Member, target_id):
+            raise APIError(404, "NOT_FOUND", f"目标更新成员 {target_id} 不存在")
+        avatar_name = None
+        if image:
+            avatar_name, body = image
+            add_file(storage / "pending" / avatar_name, body)
+        item = Submission(
+            id=identifier,
+            profile=profile.model_dump(exclude_unset=True),
+            status="pending",
+            avatar=avatar_name,
+            target_id=target_id,
+            created_at=int(now * 1000),
+        )
+        db.add(item)
+        audit(db, now, ip, "submission.imported_offline", identifier, actor)
+        result = submission_view(item)
+    return JSONResponse(result, status_code=201, headers=NO_STORE)
 
 
 @api.put("/submissions/{identifier}")

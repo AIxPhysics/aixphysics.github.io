@@ -285,3 +285,79 @@ def test_link_status_override_and_frontend_github_sync(client, monkeypatch):
     after_sync = client.get(ADMIN + "/link-status?probe=true").json()
     assert after_sync["syncState"] == "synced"
 
+
+def test_tunnel_auto_heal_and_offline_emergency_import(client, app, settings, now, monkeypatch):
+    import base64
+
+    # 1. 验证离线应急档案包导入权限与完整入库、剥离 EXIF、审批上线闭环
+    assert client.post(ADMIN + "/submissions/import-offline").status_code == 401
+    assert login(client).status_code == 200
+
+    imported = client.post(
+        ADMIN + "/submissions/import-offline",
+        files={
+            "profile": (None, json.dumps({**PROFILE, "name": "离线保底同学", "nameEn": "Offline Scholar"})),
+            "avatarFile": ("offline.jpg", picture(), "image/jpeg"),
+        },
+    )
+    assert imported.status_code == 201, imported.text
+    sub_id = imported.json()["id"]
+    assert imported.json()["name"] == "离线保底同学"
+    assert_clean(client.get(f"{ADMIN}/submissions/{sub_id}/avatar").content, "JPEG")
+
+    approved = client.post(f"{ADMIN}/submissions/{sub_id}/approve")
+    assert approved.status_code == 200
+    public_list = client.get("/api/v1/public/members").json()["members"]
+    assert [m["name"] for m in public_list] == ["离线保底同学"]
+
+    # 2. 验证隧道容器重启写入新临时域名后，后端自动自愈并同步至 GitHub
+    remote_site = {"brand": "AI × PHYSICS", "apiBaseUrl": "https://old-dead.trycloudflare.com"}
+
+    def fake_probe(url, headers=None, timeout=3.5):
+        if "contents/01-content/site.json" in url:
+            encoded = base64.b64encode(json.dumps(remote_site).encode("utf-8")).decode("ascii")
+            return 200, {"content": encoded}, 15
+        return 200, {"status": "ok"}, 12
+
+    git_calls = []
+    git_replies = iter([
+        {"object": {"sha": "h1"}},
+        {"tree": {"sha": "t1"}},
+        {"sha": "t2"},
+        {"sha": "c2"},
+        {},
+    ])
+
+    monkeypatch.setattr(sync, "probe_url_json", fake_probe)
+    monkeypatch.setattr(sync, "github", lambda _s, m, p, d=None: (git_calls.append((m, p, d)), next(git_replies))[1])
+
+    # 先配置 PAT 且保持临时隧道模式
+    assert client.put(ADMIN + "/link-config", json={
+        "publicBaseUrl": "https://old-dead.trycloudflare.com",
+        "frontendPortalUrl": "https://mrjq-huang.github.io/AI-Physics-homepage/",
+        "githubPat": "ghp_auto_heal_pat",
+    }).status_code == 200
+
+    tunnel_dir = settings.storage / "tunnel"
+    tunnel_dir.mkdir(parents=True, exist_ok=True)
+    new_tunnel = "https://fresh-auto-healed-tunnel.trycloudflare.com"
+    (tunnel_dir / "current_url.txt").write_text(new_tunnel + "\n", encoding="utf-8")
+
+    healed = sync.reconcile_tunnel_url(app.state.engine, settings, lambda: now[0])
+    assert healed == new_tunnel
+    assert json.loads(git_calls[2][2]["tree"][0]["content"])["apiBaseUrl"] == new_tunnel
+
+    # 公开成员头像 URL 已自动切换至自愈后的新隧道域名
+    refreshed_member = client.get("/api/v1/public/members").json()["members"][0]
+    assert refreshed_member["avatarUrl"].startswith(new_tunnel + "/api/v1/files/public/")
+
+    # 3. 若管理员已锁定自定义固定域名，临时隧道文件绝不会覆盖固定域名
+    assert client.put(ADMIN + "/link-config", json={
+        "publicBaseUrl": "https://api.permanent-lab.cn",
+        "frontendPortalUrl": "https://mrjq-huang.github.io/AI-Physics-homepage/",
+    }).status_code == 200
+    (tunnel_dir / "current_url.txt").write_text("https://another-random-url.trycloudflare.com\n", encoding="utf-8")
+    assert sync.reconcile_tunnel_url(app.state.engine, settings, lambda: now[0]) is None
+    assert client.get(ADMIN + "/link-status?probe=false").json()["backendPublicUrl"] == "https://api.permanent-lab.cn"
+
+

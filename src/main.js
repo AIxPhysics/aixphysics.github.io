@@ -7,6 +7,23 @@ let currentCaptchaId = '';
 let isSubmittingOnline = false;
 let lastBackendUpdatedAt = 0;
 let lastBackendSyncTick = 0;
+let draftAvatarDataUri = '';
+let draftAvatarFileName = '';
+let draftRestoredAvatarFile = null;
+let draftSaveTimer = 0;
+
+const DRAFT_STORAGE_KEY = 'ai_physics_submission_draft_v1';
+const RUNTIME_API_KEY = 'ai_physics_runtime_api_base';
+const REMOTE_SITE_JSON_URL =
+  'https://raw.githubusercontent.com/MrJQ-Huang/AI-Physics-homepage/main/01-content/site.json';
+
+let runtimeApiBaseOverride = '';
+try {
+  runtimeApiBaseOverride = sessionStorage.getItem(RUNTIME_API_KEY) || '';
+} catch {
+  runtimeApiBaseOverride = '';
+}
+
 const activePortraitIndexMap = {};
 const toggledAltAvatarMap = {};
 const staticMembersById = Object.fromEntries(
@@ -18,8 +35,79 @@ function getApiBaseUrl() {
   const fromQuery = params.get('api');
   if (fromQuery) return fromQuery.replace(/\/+$/, '');
   if (window.__LAB_API_BASE__) return String(window.__LAB_API_BASE__).replace(/\/+$/, '');
+  if (runtimeApiBaseOverride) return runtimeApiBaseOverride.replace(/\/+$/, '');
   const fromSite = labData?.site?.apiBaseUrl;
   return fromSite ? String(fromSite).trim().replace(/\/+$/, '') : '';
+}
+
+/**
+ * 第一重保险（前端动态寻址）：当内置隧道地址失效时，实时读取 GitHub main 分支最新 site.json 热切换新隧道地址
+ */
+async function discoverLatestApiBaseUrl() {
+  try {
+    const resp = await fetch(`${REMOTE_SITE_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!resp.ok) return false;
+    const data = await resp.json();
+    const fresh = String(data?.apiBaseUrl || '').trim().replace(/\/+$/, '');
+    if (!fresh || !/^https?:\/\//i.test(fresh)) return false;
+    const prev = getApiBaseUrl();
+    runtimeApiBaseOverride = fresh;
+    try {
+      sessionStorage.setItem(RUNTIME_API_KEY, fresh);
+    } catch {
+      // 忽略隐私模式写入限制
+    }
+    return fresh !== prev;
+  } catch {
+    return false;
+  }
+}
+
+function compressAvatarToDataUri(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve('');
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      img.onload = () => {
+        const maxSide = 800;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          const ratio = Math.min(maxSide / width, maxSide / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve('');
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const outMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(outMime, 0.88));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function dataUriToFile(dataUri, filename = 'restored-avatar.jpg') {
+  try {
+    const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUri || '');
+    if (!match) return null;
+    const mime = match[1];
+    const bin = window.atob(match[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return new File([bytes], filename, { type: mime });
+  } catch {
+    return null;
+  }
 }
 
 const ROLE_LABELS = {
@@ -608,6 +696,10 @@ function buildGalleryHtml() {
         </p>
 
         <form class="kit-grid" id="memberKitForm">
+          <div class="kit-draft-bar" id="kitDraftBar">
+            <span id="kitDraftStatus">✓ 本机草稿实时防丢保护已开启（断网或关闭页面不会丢失已填内容）</span>
+            <button type="button" class="kit-secondary-action" id="kitClearDraftBtn">清空草稿</button>
+          </div>
           <div class="kit-item">
             <label>中文姓名 *</label>
             <input name="name" required maxlength="40" placeholder="例如：李知行" />
@@ -677,6 +769,21 @@ function buildGalleryHtml() {
           </div>
 
           <div class="kit-feedback" id="kitFeedbackBox"></div>
+
+          <div class="kit-offline-fallback" id="kitOfflineFallbackBox">
+            <h4>⚡ 审核服务器暂时离线或隧道重连中 · 已开启应急保底通道</h4>
+            <p>
+              您填写的全部内容与头像已安全保存在本机草稿箱中。您可点击下方按钮尝试重连最新服务器地址，或<strong>一键导出应急离线档案包（含资料与头像图片）</strong>发送给课题组管理员，由管理员在后台一键导入上线。
+            </p>
+            <div class="kit-offline-actions">
+              <button type="button" class="kit-offline-btn" id="kitRetryConnectBtn">
+                ↻ 重新寻址并连接后端
+              </button>
+              <button type="button" class="kit-offline-btn primary" id="kitExportOfflineBtn">
+                ⬇ 导出应急离线档案包 (.aiphysics.json)
+              </button>
+            </div>
+          </div>
 
           <div class="kit-item full">
             <button class="copy-mail-box" id="kitSubmitBtn" type="submit" style="justify-content:center;width:100%">
@@ -866,6 +973,7 @@ function bindEvents() {
 
   document.getElementById('openMemberKitBtn')?.addEventListener('click', () => {
     openModal('memberKitModal');
+    restoreKitDraft();
     loadCaptcha();
   });
 
@@ -873,8 +981,33 @@ function bindEvents() {
     loadCaptcha();
   });
 
+  document.getElementById('kitClearDraftBtn')?.addEventListener('click', () => {
+    clearKitDraft(true);
+  });
+
+  document.getElementById('kitRetryConnectBtn')?.addEventListener('click', async () => {
+    const retryBtn = document.getElementById('kitRetryConnectBtn');
+    if (retryBtn) retryBtn.textContent = '正在寻址重连...';
+    await discoverLatestApiBaseUrl();
+    const ok = await loadCaptcha();
+    if (retryBtn) retryBtn.textContent = '↻ 重新寻址并连接后端';
+    if (ok) {
+      showKitFeedback('✓ 已成功连接至后端审核服务！请输入验证码后直接点击下方推送。', true);
+    } else {
+      showKitFeedback('当前仍未连接上审核服务器，建议直接点击「导出应急离线档案包」发给管理员。', false);
+    }
+  });
+
+  document.getElementById('kitExportOfflineBtn')?.addEventListener('click', () => {
+    exportOfflineEmergencyPackage();
+  });
+
+  const kitFormEl = document.getElementById('memberKitForm');
+  kitFormEl?.addEventListener('input', () => scheduleSaveKitDraft());
+  kitFormEl?.addEventListener('change', () => scheduleSaveKitDraft());
+
   const avatarInput = document.getElementById('kitAvatarFile');
-  avatarInput?.addEventListener('change', () => {
+  avatarInput?.addEventListener('change', async () => {
     const file = avatarInput.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
@@ -882,58 +1015,103 @@ function bindEvents() {
       avatarInput.value = '';
       return;
     }
+    draftRestoredAvatarFile = null;
+    draftAvatarFileName = file.name;
     document.getElementById('kitAvatarName').value = file.name;
     const prev = document.getElementById('kitAvatarPreview');
     prev.src = URL.createObjectURL(file);
     prev.style.display = 'block';
+    draftAvatarDataUri = await compressAvatarToDataUri(file);
+    saveKitDraftNow();
   });
 
   document.getElementById('memberKitForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const formEl = e.currentTarget;
-    const apiBase = getApiBaseUrl();
+    let apiBase = getApiBaseUrl();
 
     if (!apiBase) {
-      showKitFeedback('未配置后端审核服务地址，请联系管理员。', false);
+      await discoverLatestApiBaseUrl();
+      apiBase = getApiBaseUrl();
+    }
+
+    if (!apiBase) {
+      setOfflineFallbackVisible(true);
+      showKitFeedback('未检测到在线审核地址，已为您开启下方应急离线档案包导出通道。', false);
       return;
     }
 
     if (isSubmittingOnline) return;
     if (!currentCaptchaId) {
-      showKitFeedback('正在获取安全验证码，请稍候重试...', false);
-      await loadCaptcha();
+      showKitFeedback('正在获取安全验证码，若服务器维护中可使用下方应急离线包通道...', false);
+      const ok = await loadCaptcha();
+      if (!ok) setOfflineFallbackVisible(true);
       return;
     }
 
-    const fd = new FormData(formEl);
-    const payload = new FormData();
-    payload.append('captchaId', currentCaptchaId);
-    payload.append('captchaCode', String(fd.get('captchaCode') || '').trim());
-    payload.append('inviteCode', String(fd.get('inviteCode') || '').trim());
-    payload.append('name', String(fd.get('name') || '').trim());
-    payload.append('nameEn', String(fd.get('nameEn') || '').trim());
-    payload.append('role', String(fd.get('role') || 'master'));
-    payload.append('title', String(fd.get('title') || '').trim());
-    payload.append('research', String(fd.get('research') || '').trim());
-    payload.append('motto', String(fd.get('motto') || '').trim());
-    payload.append('email', String(fd.get('email') || '').trim());
-    payload.append('github', String(fd.get('github') || '').trim());
-    payload.append('bodyRaw', String(fd.get('body') || '').trim());
+    const buildSubmissionPayload = () => {
+      const fd = new FormData(formEl);
+      const payload = new FormData();
+      payload.append('captchaId', currentCaptchaId);
+      payload.append('captchaCode', String(fd.get('captchaCode') || '').trim());
+      payload.append('inviteCode', String(fd.get('inviteCode') || '').trim());
+      payload.append('name', String(fd.get('name') || '').trim());
+      payload.append('nameEn', String(fd.get('nameEn') || '').trim());
+      payload.append('role', String(fd.get('role') || 'master'));
+      payload.append('title', String(fd.get('title') || '').trim());
+      payload.append('research', String(fd.get('research') || '').trim());
+      payload.append('motto', String(fd.get('motto') || '').trim());
+      payload.append('email', String(fd.get('email') || '').trim());
+      payload.append('github', String(fd.get('github') || '').trim());
+      payload.append('bodyRaw', String(fd.get('body') || '').trim());
 
-    const avatarFile = document.getElementById('kitAvatarFile')?.files?.[0];
-    if (avatarFile && avatarFile.size > 0) {
-      payload.append('avatarFile', avatarFile);
-    }
+      const avatarFile = document.getElementById('kitAvatarFile')?.files?.[0] || draftRestoredAvatarFile;
+      if (avatarFile && avatarFile.size > 0) {
+        payload.append('avatarFile', avatarFile);
+      }
+      return payload;
+    };
 
     const submitBtn = document.getElementById('kitSubmitBtn');
     isSubmittingOnline = true;
     if (submitBtn) submitBtn.textContent = '正在校验验证码并加密推送...';
 
     try {
-      const resp = await fetch(`${apiBase}/api/v1/submissions`, {
-        method: 'POST',
-        body: payload,
-      });
+      let resp;
+      try {
+        resp = await fetch(`${apiBase}/api/v1/submissions`, {
+          method: 'POST',
+          body: buildSubmissionPayload(),
+        });
+      } catch {
+        // 首次连接失败时尝试动态读取 GitHub 最新隧道地址重连
+        const switched = await discoverLatestApiBaseUrl();
+        if (switched) {
+          apiBase = getApiBaseUrl();
+          resp = await fetch(`${apiBase}/api/v1/submissions`, {
+            method: 'POST',
+            body: buildSubmissionPayload(),
+          });
+        } else {
+          throw new Error('network_unreachable');
+        }
+      }
+
+      if (resp.status >= 502 || resp.status === 404) {
+        const switched = await discoverLatestApiBaseUrl();
+        if (switched) {
+          await loadCaptcha();
+          showKitFeedback('检测到服务器隧道已更新，验证码已自动刷新，请重新输入验证码提交。', false);
+          return;
+        }
+        setOfflineFallbackVisible(true);
+        showKitFeedback(
+          `审核网关暂时不可达 (HTTP ${resp.status})，草稿已自动保存，您可使用下方「导出应急离线档案包」保底回传。`,
+          false
+        );
+        return;
+      }
+
       const resJson = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         showKitFeedback(resJson.detail || `提交未通过校验 (HTTP ${resp.status})，请重试。`, false);
@@ -941,6 +1119,8 @@ function bindEvents() {
         const capInput = document.getElementById('kitCaptchaInput');
         if (capInput) capInput.value = '';
       } else {
+        setOfflineFallbackVisible(false);
+        clearKitDraft(false);
         showKitFeedback(
           `✓ ${resJson.message || '提交成功！待管理员审核通过后将在门户展示。'}（回执单号：${resJson.submissionId || 'OK'}）`,
           true
@@ -951,7 +1131,11 @@ function bindEvents() {
         await loadCaptcha();
       }
     } catch {
-      showKitFeedback('连接后端审核服务器失败，请检查网络连接后重试。', false);
+      setOfflineFallbackVisible(true);
+      showKitFeedback(
+        '连接后端审核服务器失败！您的资料已保存在本机草稿箱，可直接点击下方「导出应急离线档案包」发给管理员导入。',
+        false
+      );
     } finally {
       isSubmittingOnline = false;
       if (submitBtn) submitBtn.textContent = '验证并推送至后端审核';
@@ -1020,44 +1204,247 @@ function showKitFeedback(msg, isSuccess = false) {
   box.classList.toggle('success', isSuccess);
 }
 
-async function loadCaptcha() {
-  const apiBase = getApiBaseUrl();
-  const box = document.getElementById('kitCaptchaBox');
-  if (!apiBase || !box) return;
-  box.textContent = '刷新中...';
+function setOfflineFallbackVisible(visible) {
+  const box = document.getElementById('kitOfflineFallbackBox');
+  if (box) box.classList.toggle('visible', Boolean(visible));
+}
+
+function saveKitDraftNow() {
+  const form = document.getElementById('memberKitForm');
+  if (!form) return;
+  const fd = new FormData(form);
+  const draft = {
+    name: String(fd.get('name') || ''),
+    nameEn: String(fd.get('nameEn') || ''),
+    role: String(fd.get('role') || 'master'),
+    title: String(fd.get('title') || ''),
+    research: String(fd.get('research') || ''),
+    motto: String(fd.get('motto') || ''),
+    email: String(fd.get('email') || ''),
+    github: String(fd.get('github') || ''),
+    body: String(fd.get('body') || ''),
+    avatarName: draftAvatarFileName || '',
+    avatarDataUri: draftAvatarDataUri || '',
+    savedAt: Date.now(),
+  };
+  const hasContent =
+    draft.name || draft.nameEn || draft.title || draft.research || draft.motto || draft.email || draft.body || draft.avatarDataUri;
+  if (!hasContent) return;
   try {
-    const resp = await fetch(`${apiBase}/api/v1/captcha`, { cache: 'no-store' });
-    if (!resp.ok) throw new Error('captcha failed');
-    const data = await resp.json();
+    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    const statusEl = document.getElementById('kitDraftStatus');
+    if (statusEl) {
+      const t = new Date(draft.savedAt).toLocaleTimeString('zh-CN', { hour12: false });
+      statusEl.textContent = `✓ 草稿已实时暂存于本机 (${t})`;
+    }
+  } catch {
+    // 若图片过大超出配额则仅存纯文本草稿
+    try {
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ ...draft, avatarDataUri: '' }));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function scheduleSaveKitDraft() {
+  window.clearTimeout(draftSaveTimer);
+  draftSaveTimer = window.setTimeout(saveKitDraftNow, 260);
+}
+
+function restoreKitDraft() {
+  const form = document.getElementById('memberKitForm');
+  if (!form) return;
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return;
+    const draft = JSON.parse(raw);
+    if (!draft || typeof draft !== 'object') return;
+    const fields = ['name', 'nameEn', 'role', 'title', 'research', 'motto', 'email', 'github', 'body'];
+    let restoredAny = false;
+    for (const key of fields) {
+      if (draft[key] && form.elements[key]) {
+        form.elements[key].value = draft[key];
+        restoredAny = true;
+      }
+    }
+    if (draft.avatarDataUri) {
+      draftAvatarDataUri = draft.avatarDataUri;
+      draftAvatarFileName = draft.avatarName || 'restored-avatar.jpg';
+      draftRestoredAvatarFile = dataUriToFile(draftAvatarDataUri, draftAvatarFileName);
+      const nameInput = document.getElementById('kitAvatarName');
+      const prev = document.getElementById('kitAvatarPreview');
+      if (nameInput) nameInput.value = draftAvatarFileName;
+      if (prev) {
+        prev.src = draftAvatarDataUri;
+        prev.style.display = 'block';
+      }
+      restoredAny = true;
+    }
+    if (restoredAny) {
+      const statusEl = document.getElementById('kitDraftStatus');
+      if (statusEl && draft.savedAt) {
+        const t = new Date(draft.savedAt).toLocaleString('zh-CN', { hour12: false });
+        statusEl.textContent = `✓ 已为您自动恢复上次未提交的草稿（保存于 ${t}）`;
+      }
+    }
+  } catch {
+    // 忽略损坏草稿
+  }
+}
+
+function clearKitDraft(resetForm = false) {
+  window.clearTimeout(draftSaveTimer);
+  draftAvatarDataUri = '';
+  draftAvatarFileName = '';
+  draftRestoredAvatarFile = null;
+  try {
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  if (resetForm) {
+    const form = document.getElementById('memberKitForm');
+    form?.reset();
+    const prev = document.getElementById('kitAvatarPreview');
+    if (prev) prev.style.display = 'none';
+    const statusEl = document.getElementById('kitDraftStatus');
+    if (statusEl) statusEl.textContent = '✓ 已清空本地草稿';
+  }
+}
+
+function exportOfflineEmergencyPackage() {
+  const form = document.getElementById('memberKitForm');
+  if (!form) return;
+  const fd = new FormData(form);
+  const name = String(fd.get('name') || '').trim();
+  const nameEn = String(fd.get('nameEn') || '').trim();
+  if (!name || !nameEn) {
+    showKitFeedback('请至少填写「中文姓名」和「英文名 / 拼音」后再导出应急档案包。', false);
+    return;
+  }
+  const pkg = {
+    schema: 'ai-physics-offline-submission/v1',
+    exportedAt: new Date().toISOString(),
+    profile: {
+      name,
+      nameEn,
+      role: String(fd.get('role') || 'master'),
+      title: String(fd.get('title') || '').trim(),
+      research: String(fd.get('research') || '').trim(),
+      motto: String(fd.get('motto') || '').trim(),
+      email: String(fd.get('email') || '').trim(),
+      github: String(fd.get('github') || '').trim(),
+      bodyRaw: String(fd.get('body') || '').trim(),
+    },
+    avatarDataUri: draftAvatarDataUri || '',
+  };
+  const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json;charset=utf-8' });
+  const safeSlug =
+    nameEn
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'member';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `member-submission-${safeSlug}.aiphysics.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  showKitFeedback(
+    `✓ 已导出应急离线包「member-submission-${safeSlug}.aiphysics.json」（内含文字资料与头像），请直接发送给课题组管理员在后台一键导入！`,
+    true
+  );
+}
+
+async function loadCaptcha() {
+  let apiBase = getApiBaseUrl();
+  const box = document.getElementById('kitCaptchaBox');
+  if (!box) return false;
+  if (!apiBase) {
+    await discoverLatestApiBaseUrl();
+    apiBase = getApiBaseUrl();
+  }
+  if (!apiBase) {
+    box.textContent = '离线 / 点击重试';
+    setOfflineFallbackVisible(true);
+    return false;
+  }
+  box.textContent = '刷新中...';
+  const fetchOnce = async (base) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    try {
+      const resp = await fetch(`${base}/api/v1/captcha`, { cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!resp.ok) throw new Error('captcha failed');
+      return await resp.json();
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+  };
+
+  try {
+    let data;
+    try {
+      data = await fetchOnce(apiBase);
+    } catch {
+      const switched = await discoverLatestApiBaseUrl();
+      if (!switched) throw new Error('captcha unreachable');
+      data = await fetchOnce(getApiBaseUrl());
+    }
     currentCaptchaId = data.captchaId || '';
+    setOfflineFallbackVisible(false);
     if (data.svgDataUri) {
       box.innerHTML = `<img src="${escapeHtml(data.svgDataUri)}" alt="验证码" />`;
     } else {
       box.textContent = '点击重试';
     }
+    return true;
   } catch {
     currentCaptchaId = '';
     box.textContent = '离线 / 点击重试';
+    setOfflineFallbackVisible(true);
+    return false;
   }
 }
 
 async function syncApprovedMembersFromBackend(silentCheck = false) {
-  const apiBase = getApiBaseUrl();
+  let apiBase = getApiBaseUrl();
   if (!apiBase) return;
   const now = Date.now();
   if (silentCheck && now - lastBackendSyncTick < 2500) return;
   lastBackendSyncTick = now;
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4500);
+  const fetchMembersOnce = async (base) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    try {
+      const resp = await fetch(`${base}/api/v1/public/members`, {
+        signal: ctrl.signal,
+        cache: 'no-store',
+      });
+      clearTimeout(timer);
+      if (!resp.ok) throw new Error('members failed');
+      return await resp.json();
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+  };
+
   try {
-    const resp = await fetch(`${apiBase}/api/v1/public/members`, {
-      signal: ctrl.signal,
-      cache: 'no-store',
-    });
-    clearTimeout(timer);
-    if (!resp.ok) return;
-    const data = await resp.json();
+    let data;
+    try {
+      data = await fetchMembersOnce(apiBase);
+    } catch {
+      const switched = await discoverLatestApiBaseUrl();
+      if (!switched) return;
+      apiBase = getApiBaseUrl();
+      data = await fetchMembersOnce(apiBase);
+    }
     if (!Array.isArray(data.members) || (data.members.length === 0 && !data.updatedAt)) return;
     if (silentCheck && data.updatedAt && data.updatedAt === lastBackendUpdatedAt) return;
     lastBackendUpdatedAt = data.updatedAt || now;
@@ -1093,7 +1480,6 @@ async function syncApprovedMembersFromBackend(silentCheck = false) {
     labData = { ...labData, members: normalized };
     renderApp(true);
   } catch {
-    clearTimeout(timer);
     // 后端未连接或维护时静默回退内置静态快照，保证门户 100% 正常浏览
   }
 }

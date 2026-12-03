@@ -1408,6 +1408,73 @@ a {
   background: rgba(21, 128, 61, 0.08);
 }
 
+.kit-draft-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--paper-bg);
+  border: 1px dashed var(--rule-line);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+}
+
+.kit-offline-fallback {
+  grid-column: 1 / -1;
+  display: none;
+  padding: 15px 16px;
+  border: 1px solid #e7be82;
+  border-left: 3px solid #b45309;
+  background: #fef8ee;
+  color: var(--ink-primary);
+}
+
+.kit-offline-fallback.visible {
+  display: block;
+}
+
+.kit-offline-fallback h4 {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+  color: #92400e;
+}
+
+.kit-offline-fallback p {
+  margin: 0 0 12px;
+  font-size: 0.82rem;
+  color: #5c4528;
+  line-height: 1.55;
+}
+
+.kit-offline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kit-offline-btn {
+  padding: 8px 14px;
+  font-size: 0.8rem;
+  border: 1px solid var(--ink-primary);
+  background: #ffffff;
+  color: var(--ink-primary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.kit-offline-btn.primary {
+  background: #92400e;
+  border-color: #92400e;
+  color: #ffffff;
+}
+
+.kit-offline-btn:hover {
+  opacity: 0.9;
+}
+
 .kit-secondary-action {
   background: none;
   border: none;
