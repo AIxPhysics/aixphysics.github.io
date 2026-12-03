@@ -236,6 +236,7 @@ function loadAllContent(rootDir) {
     return {
       ...item,
       avatarUrl: portraitVariants[0]?.url || resolveMemberAvatar(item.id, item.avatar, avatarsDir),
+      altAvatarUrl: item.altAvatar ? resolveMemberAvatar(item.id, item.altAvatar, avatarsDir) : '',
       portraitVariants,
     };
   });

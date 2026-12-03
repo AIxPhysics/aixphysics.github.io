@@ -4,6 +4,7 @@ let labData = initialLabData;
 let activeMemberFilter = 'all';
 let isVideoPaused = false;
 const activePortraitIndexMap = {};
+const toggledAltAvatarMap = {};
 
 const ROLE_LABELS = {
   pi: '课题组负责人 · PI',
@@ -426,10 +427,27 @@ function buildGalleryHtml() {
           </div>
           <div class="copi-row">
             ${copiList
-              .map(
-                (copi) => `
+              .map((copi) => {
+                const hasEgg = Boolean(copi.altAvatarUrl);
+                const showingAlt = Boolean(toggledAltAvatarMap[copi.id]);
+                const displayUrl = showingAlt && copi.altAvatarUrl ? copi.altAvatarUrl : copi.avatarUrl;
+                if (hasEgg) {
+                  const preload = new Image();
+                  preload.src = assetUrl(copi.altAvatarUrl);
+                }
+                return `
               <article class="copi-sheet reveal" data-member-id="${escapeHtml(copi.id)}">
-                <div class="copi-pic">${renderAvatar(copi)}</div>
+                <div
+                  class="copi-pic ${hasEgg ? 'has-easter-egg' : ''}"
+                  ${hasEgg ? `data-egg-toggle="${escapeHtml(copi.id)}" data-primary-src="${escapeHtml(assetUrl(copi.avatarUrl))}" data-alt-src="${escapeHtml(assetUrl(copi.altAvatarUrl))}" title="点击切换照片"` : ''}
+                >
+                  ${
+                    displayUrl
+                      ? `<img src="${escapeHtml(assetUrl(displayUrl))}" alt="${escapeHtml(copi.name)}" loading="lazy" />`
+                      : renderAvatar(copi)
+                  }
+                  ${hasEgg ? `<span class="easter-egg-dot">${showingAlt ? '↺ 还原' : '📷'}</span>` : ''}
+                </div>
                 <div>
                   <h3 class="copi-sheet-name">
                     ${escapeHtml(copi.name)}<span>${escapeHtml(copi.nameEn || '')}</span>
@@ -444,8 +462,8 @@ function buildGalleryHtml() {
                   <span class="copi-sheet-cta">查看完整成果与简介 ↗</span>
                 </div>
               </article>
-            `
-              )
+            `;
+              })
               .join('')}
           </div>
         `
@@ -737,6 +755,28 @@ function bindEvents() {
 
   document.querySelectorAll('[data-member-id]').forEach((el) => {
     el.addEventListener('click', () => showMemberDrawer(el.dataset.memberId));
+  });
+
+  // 导师头像低调隐藏彩蛋：仅当鼠标移至头像并点击时切换另一张生活照（阻止冒泡打开抽屉）
+  document.querySelectorAll('[data-egg-toggle]').forEach((picBox) => {
+    picBox.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = picBox.dataset.eggToggle;
+      const nextState = !toggledAltAvatarMap[id];
+      toggledAltAvatarMap[id] = nextState;
+      const img = picBox.querySelector('img');
+      const dot = picBox.querySelector('.easter-egg-dot');
+      const targetSrc = nextState ? picBox.dataset.altSrc : picBox.dataset.primarySrc;
+      if (img && targetSrc) {
+        img.classList.add('switching');
+        setTimeout(() => {
+          img.src = targetSrc;
+          if (dot) dot.textContent = nextState ? '↺ 还原' : '📷';
+          img.onload = () => img.classList.remove('switching');
+          setTimeout(() => img.classList.remove('switching'), 120);
+        }, 130);
+      }
+    });
   });
 
   // 大老板多风格肖像丝滑切换
