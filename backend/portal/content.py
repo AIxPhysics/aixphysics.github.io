@@ -102,12 +102,22 @@ def avatar_url(filename, base=""):
     return base + PUBLIC_FILES + quote(filename) if filename else ""
 
 
+def member_extras(member) -> list[str]:
+    ordered = []
+    for name in [member.alt_avatar, *(member.profile.get("extraAvatars") or [])]:
+        if name and name != member.avatar and name not in ordered:
+            ordered.append(name)
+    return ordered
+
+
 def member_view(member, base="", admin=False):
-    profile = member.profile
+    profile = {k: v for k, v in member.profile.items() if k != "extraAvatars"}
+    extras = member_extras(member)
     result = {
         **profile, "id": member.id, "order": member.order,
         "avatarUrl": avatar_url(member.avatar, base),
-        "altAvatarUrl": avatar_url(member.alt_avatar, base),
+        "altAvatarUrl": avatar_url(extras[0], base) if extras else "",
+        "extraAvatarUrls": [avatar_url(name, base) for name in extras],
         "portraitVariants": [
             {"label": item["label"], "url": avatar_url(item["filename"], base)}
             for item in member.portraits
@@ -117,22 +127,35 @@ def member_view(member, base="", admin=False):
     result.setdefault("highlights", [])
     if admin:
         result.update(isActive=member.is_active, avatar=member.avatar,
-                      altAvatar=member.alt_avatar, portraits=member.portraits)
+                      altAvatar=member.alt_avatar,
+                      extraAvatars=list(member.profile.get("extraAvatars") or []),
+                      portraits=member.portraits)
     return result
 
 
 def submission_view(item, member=None):
+    clean_profile = {
+        k: v for k, v in item.profile.items()
+        if k not in {"pendingExtraAvatars", "keepExtraAvatars"}
+    }
+    keep_extras = list(item.profile.get("keepExtraAvatars") or [])
+    pending_extras = list(item.profile.get("pendingExtraAvatars") or [])
+    extra_urls = [
+        *[f"/api/v1/admin/media/{quote(fn)}" for fn in keep_extras],
+        *[f"/api/v1/admin/submissions/{item.id}/extra-avatar/{idx}" for idx in range(len(pending_extras))],
+    ]
     return {
-        **item.profile, "id": item.id, "status": item.status,
+        **clean_profile, "id": item.id, "status": item.status,
         "targetMemberId": item.target_id, "memberId": item.member_id,
         "createdAt": item.created_at, "reviewedAt": item.reviewed_at,
         "avatarUrl": f"/api/v1/admin/submissions/{item.id}/avatar"
         if item.avatar else avatar_url(member.avatar) if member else "",
+        "extraAvatarUrls": extra_urls,
     }
 
 
 def apply_member(member, payload):
-    member.profile = payload.model_dump(include=set(Profile.model_fields) | {"highlights"})
+    member.profile = payload.model_dump(include=set(Profile.model_fields) | {"highlights", "extraAvatars"})
     member.order = payload.order
     member.is_active = payload.isActive
     member.avatar = payload.avatar
@@ -141,7 +164,7 @@ def apply_member(member, payload):
 
 
 def validate_references(payload, public_dir):
-    names = [payload.avatar, payload.altAvatar, *(item.filename for item in payload.portraits)]
+    names = [payload.avatar, payload.altAvatar, *payload.extraAvatars, *(item.filename for item in payload.portraits)]
     if any(name and not (public_dir / name).is_file() for name in names):
         raise APIError(422, "VALIDATION_ERROR", "指定头像文件不存在")
 

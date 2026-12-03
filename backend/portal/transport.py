@@ -74,6 +74,36 @@ async def form_parts(request):
         raise APIError(status, "VALIDATION_ERROR", "上传内容超出限制或表单格式错误") from error
 
 
+@asynccontextmanager
+async def form_parts_with_extras(request, max_extras: int = 5):
+    if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        raise APIError(415, "VALIDATION_ERROR", "请使用 multipart/form-data")
+    try:
+        async with request.form(max_files=1 + max_extras, max_fields=36, max_part_size=24 * 1024) as form:
+            fields, image, extras = {}, None, []
+            for key, value in form.multi_items():
+                if key in fields or (key == "avatarFile" and image is not None):
+                    raise APIError(422, "VALIDATION_ERROR", "表单字段重复")
+                if isinstance(value, UploadFile):
+                    if key == "avatarFile":
+                        image = value
+                    elif key == "extraAvatarFiles":
+                        if len(extras) >= max_extras:
+                            raise APIError(422, "VALIDATION_ERROR", f"生活照最多可上传 {max_extras} 张")
+                        extras.append(value)
+                    else:
+                        raise APIError(422, "VALIDATION_ERROR", "未知的文件上传字段")
+                elif key in {"avatarFile", "extraAvatarFiles"}:
+                    raise APIError(422, "VALIDATION_ERROR", "请选择有效的图片文件")
+                else:
+                    fields[key] = value
+            yield fields, image, extras
+    except (MultiPartException, HTTPException) as error:
+        detail = getattr(error, "detail", getattr(error, "message", ""))
+        status = 413 if detail == "PORTAL_BODY_LIMIT" else 422
+        raise APIError(status, "VALIDATION_ERROR", "上传内容超出限制或表单格式错误") from error
+
+
 async def json_object(request):
     if request.headers.get("content-type", "").split(";")[0].lower() != "application/json":
         raise APIError(415, "VALIDATION_ERROR", "请使用 application/json")

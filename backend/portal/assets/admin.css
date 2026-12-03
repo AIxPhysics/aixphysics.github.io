@@ -876,6 +876,32 @@ textarea {
   overflow-y: auto;
 }
 
+.extra-photo-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--surface-subtle);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.extra-photo-strip span {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.extra-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--line-strong);
+  background: var(--paper-warm);
+}
+
 .status-badge {
   font-size: 12px;
   font-weight: 600;

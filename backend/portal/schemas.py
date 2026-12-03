@@ -62,6 +62,7 @@ class AdminProfile(Profile):
     highlights: list[Highlight] = Field(default_factory=list, max_length=20)
     avatar: FileName | None = None
     altAvatar: FileName | None = None
+    extraAvatars: list[FileName] = Field(default_factory=list, max_length=5)
     portraits: list[Portrait] = Field(default_factory=list, max_length=12)
 
 

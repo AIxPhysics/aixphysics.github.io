@@ -34,8 +34,12 @@ def enqueue_sync(db, member):
         else:
             lines.append(f"{key}: {json.dumps(value, ensure_ascii=False)}")
     files = {f"01-content/members/{member.id}.md": "\n".join([*lines, "---", "", body, ""])}
-    avatars = sorted({name for name in (member.avatar, member.alt_avatar,
-                                        *(item["filename"] for item in member.portraits)) if name})
+    avatars = sorted({name for name in (
+        member.avatar,
+        member.alt_avatar,
+        *(member.profile.get("extraAvatars") or []),
+        *(item["filename"] for item in member.portraits),
+    ) if name})
     db.add(SyncJob(member_id=member.id, files={"markdown": files, "avatars": avatars}))
 
 

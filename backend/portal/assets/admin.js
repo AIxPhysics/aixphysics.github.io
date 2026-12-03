@@ -712,6 +712,13 @@ function renderSubmissionsTab(panel, entries) {
           const { blob, ext } = dataUriToBlob(pkg.avatarDataUri);
           fd.set("avatarFile", blob, `offline-avatar.${ext}`);
         }
+        if (Array.isArray(pkg.extraAvatarDataUris)) {
+          pkg.extraAvatarDataUris.slice(0, 5).forEach((uri, idx) => {
+            if (!uri) return;
+            const { blob, ext } = dataUriToBlob(uri);
+            fd.append("extraAvatarFiles", blob, `offline-extra-${idx + 1}.${ext}`);
+          });
+        }
         const created = await apiRequest(ROOT + "/submissions/import-offline", "POST", fd);
         if (!Array.isArray(appState.submissionsByStatus.pending)) {
           appState.submissionsByStatus.pending = [];
@@ -850,6 +857,20 @@ function createSubmissionCard(entry, listContainer) {
 
   top.append(avatarNode, info, actions);
   card.append(top);
+
+  if (Array.isArray(entry.extraAvatarUrls) && entry.extraAvatarUrls.length) {
+    const strip = el("div", undefined, "extra-photo-strip");
+    strip.append(el("span", `附带点击切换生活照 (${entry.extraAvatarUrls.length} 张)：`));
+    for (const u of entry.extraAvatarUrls) {
+      if (/^\/api\/v1\/admin\//.test(u)) {
+        const thumb = el("img", undefined, "extra-thumb");
+        thumb.alt = "生活照预览";
+        thumb.src = u;
+        strip.append(thumb);
+      }
+    }
+    card.append(strip);
+  }
 
   if (entry.bodyRaw || entry.motto) {
     const previewText = [entry.motto ? `「${entry.motto}」` : "", entry.bodyRaw || ""].filter(Boolean).join("\n\n");
@@ -1329,7 +1350,16 @@ function openEditor(entry, endpoint, isReview) {
   }
 
   createLabeledInput(fields, "avatar", "主头像文件名（选填，上传新头像后会自动填充）", entry.avatar || "", { max: 115 });
-  createLabeledInput(fields, "altAvatar", "隐藏彩蛋头像文件名（选填，点击头像切换）", entry.altAvatar || "", { max: 115 });
+  createLabeledInput(fields, "altAvatar", "备用彩蛋头像文件名（选填，点击头像切换第 1 张）", entry.altAvatar || "", { max: 115 });
+  if (!isReview) {
+    createLabeledInput(
+      fields,
+      "extraAvatars",
+      "更多生活照文件名列表（选填，每行一个已入库文件名，最多 5 张）",
+      (entry.extraAvatars || []).join("\n"),
+      { wide: true, multiline: true }
+    );
+  }
 
   createLabeledInput(
     fields,
@@ -1396,6 +1426,13 @@ function openEditor(entry, endpoint, isReview) {
           .split("\n")
           .map((line) => line.trim())
           .filter(Boolean);
+        if ("extraAvatars" in raw) {
+          raw.extraAvatars = raw.extraAvatars
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .slice(0, 5);
+        }
         raw.portraits = raw.portraits
           .split("\n")
           .filter((line) => line.trim())

@@ -366,3 +366,72 @@ def test_tunnel_auto_heal_and_offline_emergency_import(client, app, settings, no
     assert client.get(ADMIN + "/link-status?probe=false").json()["backendPublicUrl"] == "https://api.permanent-lab.cn"
 
 
+def test_multi_lifestyle_photos_submit_preview_approve_and_update(client):
+    # 1. 提交 1 张封面正照 + 3 张生活照
+    cap1 = challenge(client)
+    resp1 = client.post(
+        "/api/v1/submissions",
+        data={**PROFILE, "inviteCode": "test-invite-2026", **cap1},
+        files=[
+            ("avatarFile", ("cover.jpg", picture("JPEG", "navy"), "image/jpeg")),
+            ("extraAvatarFiles", ("life1.jpg", picture("JPEG", "green"), "image/jpeg")),
+            ("extraAvatarFiles", ("life2.png", picture("PNG", "orange"), "image/png")),
+            ("extraAvatarFiles", ("life3.webp", picture("WEBP", "purple"), "image/webp")),
+        ],
+    )
+    assert resp1.status_code == 201, resp1.text
+    sub1_id = resp1.json()["submissionId"]
+
+    assert login(client).status_code == 200
+    [pending_view] = client.get(ADMIN + "/submissions").json()["submissions"]
+    assert len(pending_view["extraAvatarUrls"]) == 3
+    assert_clean(client.get(pending_view["extraAvatarUrls"][0]).content, "JPEG")
+    assert_clean(client.get(pending_view["extraAvatarUrls"][1]).content, "PNG")
+    assert_clean(client.get(pending_view["extraAvatarUrls"][2]).content, "WEBP")
+
+    # 2. 审批通过后检查公开接口返回全部 3 张生活照，且图片均对外可访问
+    approved1 = client.post(f"{ADMIN}/submissions/{sub1_id}/approve")
+    assert approved1.status_code == 200
+    member_id = approved1.json()["memberId"]
+    [pub_member] = client.get("/api/v1/public/members").json()["members"]
+    assert len(pub_member["extraAvatarUrls"]) == 3
+    assert pub_member["altAvatarUrl"] == pub_member["extraAvatarUrls"][0]
+    for extra_url in pub_member["extraAvatarUrls"]:
+        rel = extra_url.removeprefix("https://public.example")
+        assert client.get(rel).status_code == 200
+
+    # 下线隐藏后生活照同样被拦截返回 404
+    assert client.put(f"{ADMIN}/members/{member_id}", json={"isActive": False}).status_code == 200
+    assert client.get(pub_member["extraAvatarUrls"][0].removeprefix("https://public.example")).status_code == 404
+    assert client.put(f"{ADMIN}/members/{member_id}", json={"isActive": True}).status_code == 200
+
+    # 3. 在原有基础上修改：保留前 2 张生活照 + 新增 1 张生活照（不重新传封面则保留原封面）
+    kept_two = pub_member["extraAvatarUrls"][:2]
+    cap2 = challenge(client)
+    resp2 = client.post(
+        "/api/v1/submissions",
+        data={
+            **PROFILE,
+            "name": "多图更新同学",
+            "targetMemberId": member_id,
+            "keepExtraAvatars": json.dumps(kept_two),
+            "inviteCode": "test-invite-2026",
+            **cap2,
+        },
+        files=[
+            ("extraAvatarFiles", ("life4.jpg", picture("JPEG", "teal"), "image/jpeg")),
+        ],
+    )
+    assert resp2.status_code == 201, resp2.text
+    sub2_id = resp2.json()["submissionId"]
+    assert client.post(f"{ADMIN}/submissions/{sub2_id}/approve").status_code == 200
+
+    [updated_pub] = client.get("/api/v1/public/members").json()["members"]
+    assert updated_pub["name"] == "多图更新同学"
+    assert updated_pub["avatarUrl"] == pub_member["avatarUrl"]
+    assert len(updated_pub["extraAvatarUrls"]) == 3
+    assert updated_pub["extraAvatarUrls"][:2] == kept_two
+    assert updated_pub["extraAvatarUrls"][2] != pub_member["extraAvatarUrls"][2]
+
+
+

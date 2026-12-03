@@ -22,7 +22,7 @@ from .db import Config, Member, Submission, audit, make_engine, write_session
 from .schemas import FileName, Profile, PublicProfile
 from .security import APIError, NetworkBoundary, consume_captcha, issue_captcha, matches
 from .sync import effective_settings, sync_loop
-from .transport import BodyLimit, form_parts
+from .transport import BodyLimit, form_parts, form_parts_with_extras
 
 
 def create_app(settings=None, clock=time.time):
@@ -100,9 +100,11 @@ def create_app(settings=None, clock=time.time):
     def public_file(filename: FileName):
         with Session(engine) as db:
             active = db.scalars(select(Member).where(Member.is_active))
-            referenced = any(filename in (row.avatar, row.alt_avatar) or
-                             any(item["filename"] == filename for item in row.portraits)
-                             for row in active)
+            referenced = any(
+                filename in (row.avatar, row.alt_avatar, *(row.profile.get("extraAvatars") or []))
+                or any(item["filename"] == filename for item in row.portraits)
+                for row in active
+            )
         path = settings.storage / "public" / filename
         if not referenced or not path.is_file():
             raise APIError(404, "NOT_FOUND", "Not Found")
@@ -112,17 +114,20 @@ def create_app(settings=None, clock=time.time):
 
     @app.post("/api/v1/submissions", status_code=201)
     async def submit(request: Request):
+        from .content import normalize_avatar
+
         ip, now = request.state.client_ip, clock()
-        async with form_parts(request) as (fields, upload):
+        async with form_parts_with_extras(request) as (fields, upload, extra_uploads):
             await run_in_threadpool(check_submission, engine, settings, fields, ip, now)
+            keep_raw = fields.pop("keepExtraAvatars", None)
             payload = PublicProfile.model_validate(fields)
-            if upload:
-                from .content import normalize_avatar
-                image = await run_in_threadpool(normalize_avatar, upload.file)
-            else:
-                image = None
+            image = await run_in_threadpool(normalize_avatar, upload.file) if upload else None
+            extra_images = [
+                await run_in_threadpool(normalize_avatar, item.file) for item in extra_uploads
+            ]
         submission_id = await run_in_threadpool(
-            save_submission, engine, settings, payload, image, ip, now)
+            save_submission, engine, settings, payload, image, extra_images, keep_raw, ip, now
+        )
         return {"submissionId": submission_id, "status": "pending",
                 "message": "提交成功，待管理员审核通过后将在门户展示。"}
 
@@ -146,21 +151,53 @@ def check_submission(engine, settings, fields, ip, now):
         raise APIError(403, "INVALID_INVITE_CODE", "课题组提交口令错误")
 
 
-def save_submission(engine, settings, payload, image, ip, now):
+def save_submission(engine, settings, payload, image, extra_images, keep_raw, ip, now):
     identifier = str(uuid4())
     with new_files() as add_file, write_session(engine) as db:
+        kept_extras = None
         if payload.targetMemberId:
             target_member = db.get(Member, payload.targetMemberId)
             if not target_member:
                 raise APIError(404, "NOT_FOUND", "要更新的成员不存在")
             if target_member.profile.get("role") == "pi":
                 raise APIError(403, "VALIDATION_ERROR", "课题组负责人档案仅限管理员在后台直接编辑")
+            owned = [
+                x for x in [target_member.alt_avatar, *(target_member.profile.get("extraAvatars") or [])] if x
+            ]
+            if keep_raw is not None:
+                try:
+                    raw_list = json.loads(keep_raw)
+                    if not isinstance(raw_list, list):
+                        raise ValueError("expected list")
+                except ValueError as exc:
+                    raise APIError(422, "VALIDATION_ERROR", "保留生活照列表格式错误") from exc
+                kept_extras = []
+                for entry in raw_list:
+                    base_name = str(entry).split("?")[0].rstrip("/").split("/")[-1]
+                    if base_name in owned and base_name not in kept_extras:
+                        kept_extras.append(base_name)
+            else:
+                kept_extras = list(owned)
+        if len(kept_extras or []) + len(extra_images) > 5:
+            raise APIError(422, "VALIDATION_ERROR", "生活照总数最多可保留 5 张")
+
         name = None
         if image:
             name, data = image
             add_file(settings.storage / "pending" / name, data)
-        db.add(Submission(id=identifier, profile=payload.model_dump(
-                              include=set(Profile.model_fields), exclude_unset=True),
+
+        extra_names = []
+        for ex_name, ex_data in extra_images:
+            add_file(settings.storage / "pending" / ex_name, ex_data)
+            extra_names.append(ex_name)
+
+        profile_dict = payload.model_dump(include=set(Profile.model_fields), exclude_unset=True)
+        if extra_names:
+            profile_dict["pendingExtraAvatars"] = extra_names
+        if kept_extras is not None:
+            profile_dict["keepExtraAvatars"] = kept_extras
+
+        db.add(Submission(id=identifier, profile=profile_dict,
                           status="pending", avatar=name, target_id=payload.targetMemberId,
                           created_at=int(now * 1000)))
         audit(db, now, ip, "submission.created", identifier)

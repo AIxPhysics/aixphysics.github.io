@@ -16,7 +16,7 @@ from .schemas import (AdminProfile, FileName, InviteChange, LinkConfigUpdate, Lo
 from .security import APIError, COOKIE, SESSION_SECONDS, check_session, hash_secret, login, matches
 from .sync import (effective_settings, enqueue_sync, get_or_init_link_config,
                    inspect_link_status, push_api_url_to_github)
-from .transport import form_parts, json_object
+from .transport import form_parts, form_parts_with_extras, json_object
 
 router = APIRouter()
 api = APIRouter(prefix="/api/v1/admin")
@@ -99,12 +99,13 @@ def list_submissions(request: Request, _actor: Admin,
 
 @api.post("/submissions/import-offline", status_code=201)
 async def import_offline_submission(request: Request, actor: Admin):
-    """管理员一键导入学生在断联期间导出的应急离线档案包（multipart: profile JSON + 可选 avatarFile）。"""
+    """管理员一键导入学生在断联期间导出的应急离线档案包（multipart: profile JSON + 可选 avatarFile + extraAvatarFiles）。"""
     import json
     from pydantic import TypeAdapter
 
     image = None
-    async with form_parts(request) as (fields, upload):
+    extra_images = []
+    async with form_parts_with_extras(request) as (fields, upload, extra_uploads):
         raw = fields.get("profile", "")
         try:
             parsed = json.loads(raw)
@@ -114,29 +115,62 @@ async def import_offline_submission(request: Request, actor: Admin):
             raise APIError(422, "VALIDATION_ERROR", "离线应急包 JSON 内容无效") from error
 
         target_raw = parsed.pop("targetMemberId", None) or fields.get("targetMemberId") or None
+        keep_extras_raw = parsed.pop("keepExtraAvatars", None)
         target_id = TypeAdapter(MemberId | None).validate_python(target_raw)
         profile = Profile.model_validate(parsed)
         if upload:
             image = await run_in_threadpool(normalize_avatar, upload.file)
+        extra_images = [
+            await run_in_threadpool(normalize_avatar, ex.file) for ex in extra_uploads
+        ]
 
     return await run_in_threadpool(
-        save_imported_submission, request, actor, profile, target_id, image
+        save_imported_submission, request, actor, profile, target_id, image, extra_images, keep_extras_raw
     )
 
 
-def save_imported_submission(request, actor, profile: Profile, target_id: str | None, image):
+def save_imported_submission(
+    request, actor, profile: Profile, target_id: str | None, image, extra_images, keep_extras_raw
+):
     engine, storage, ip, now = resources(request)
     identifier = str(uuid4())
     with new_files() as add_file, write_session(engine) as db:
-        if target_id and not db.get(Member, target_id):
-            raise APIError(404, "NOT_FOUND", f"目标更新成员 {target_id} 不存在")
+        kept_extras = None
+        if target_id:
+            target_member = db.get(Member, target_id)
+            if not target_member:
+                raise APIError(404, "NOT_FOUND", f"目标更新成员 {target_id} 不存在")
+            owned = [
+                x for x in [target_member.alt_avatar, *(target_member.profile.get("extraAvatars") or [])] if x
+            ]
+            if isinstance(keep_extras_raw, list):
+                kept_extras = []
+                for entry in keep_extras_raw:
+                    base_name = str(entry).split("?")[0].rstrip("/").split("/")[-1]
+                    if base_name in owned and base_name not in kept_extras:
+                        kept_extras.append(base_name)
+            else:
+                kept_extras = list(owned)
+
         avatar_name = None
         if image:
             avatar_name, body = image
             add_file(storage / "pending" / avatar_name, body)
+
+        extra_names = []
+        for ex_name, ex_body in extra_images:
+            add_file(storage / "pending" / ex_name, ex_body)
+            extra_names.append(ex_name)
+
+        profile_dict = profile.model_dump(exclude_unset=True)
+        if extra_names:
+            profile_dict["pendingExtraAvatars"] = extra_names
+        if kept_extras is not None:
+            profile_dict["keepExtraAvatars"] = kept_extras
+
         item = Submission(
             id=identifier,
-            profile=profile.model_dump(exclude_unset=True),
+            profile=profile_dict,
             status="pending",
             avatar=avatar_name,
             target_id=target_id,
@@ -153,12 +187,23 @@ def update_submission(identifier: str, data: dict, request: Request, actor: Admi
     engine, storage, ip, now = resources(request)
     with write_session(engine) as db:
         item = pending_item(db, identifier)
-        profile = ReviewProfile.model_validate({**item.profile, "targetMemberId": item.target_id, **data})
+        pending_extras = item.profile.get("pendingExtraAvatars")
+        keep_extras = item.profile.get("keepExtraAvatars")
+        clean_existing = {
+            k: v for k, v in item.profile.items()
+            if k not in {"pendingExtraAvatars", "keepExtraAvatars"}
+        }
+        profile = ReviewProfile.model_validate({**clean_existing, "targetMemberId": item.target_id, **data})
         if profile.targetMemberId:
             lookup(db, Member, profile.targetMemberId)
         validate_references(profile, storage / "public")
         item.target_id = profile.targetMemberId
-        item.profile = profile.model_dump(exclude_unset=True, exclude={"targetMemberId"})
+        dumped = profile.model_dump(exclude_unset=True, exclude={"targetMemberId"})
+        if pending_extras is not None:
+            dumped["pendingExtraAvatars"] = pending_extras
+        if keep_extras is not None:
+            dumped["keepExtraAvatars"] = keep_extras
+        item.profile = dumped
         audit(db, now, ip, "submission.updated", identifier, actor)
     return submission_view(item)
 
@@ -171,6 +216,17 @@ def preview_avatar(identifier: str, request: Request, _actor: Admin):
         if not item.avatar or item.status != "pending":
             raise APIError(404, "NOT_FOUND", "头像不存在")
         return image_response(storage / "pending" / item.avatar)
+
+
+@api.get("/submissions/{identifier}/extra-avatar/{index}")
+def preview_extra_avatar(identifier: str, index: int, request: Request, _actor: Admin):
+    engine, storage, _, _ = resources(request)
+    with Session(engine) as db:
+        item = lookup(db, Submission, identifier)
+        pending_list = list(item.profile.get("pendingExtraAvatars") or [])
+        if item.status != "pending" or index < 0 or index >= len(pending_list):
+            raise APIError(404, "NOT_FOUND", "生活照不存在")
+        return image_response(storage / "pending" / pending_list[index])
 
 
 @api.get("/media/{filename}")
@@ -224,27 +280,56 @@ def approve(identifier: str, request: Request, actor: Admin):
             member = Member(id=str(uuid4()))
             db.add(member)
             baseline = {}
-        data = {**baseline, **item.profile}
+
+        pending_extras = list(item.profile.get("pendingExtraAvatars") or [])
+        keep_extras = item.profile.get("keepExtraAvatars")
+        clean_sub_profile = {
+            k: v for k, v in item.profile.items()
+            if k not in {"pendingExtraAvatars", "keepExtraAvatars"}
+        }
+        data = {**baseline, **clean_sub_profile}
+
         if item.avatar:
             path = storage / "pending" / item.avatar
             if not path.is_file():
                 raise APIError(409, "VALIDATION_ERROR", "待审头像丢失，请重新上传")
             add_file(storage / "public" / item.avatar, path.read_bytes())
             data["avatar"] = item.avatar
-            if "portraits" not in item.profile:
+            if "portraits" not in clean_sub_profile:
                 data["portraits"] = []
+
+        for ex_name in pending_extras:
+            ex_path = storage / "pending" / ex_name
+            if not ex_path.is_file():
+                raise APIError(409, "VALIDATION_ERROR", "待审生活照丢失，请重新上传")
+            add_file(storage / "public" / ex_name, ex_path.read_bytes())
+
+        if keep_extras is not None or pending_extras:
+            base_kept = list(keep_extras) if keep_extras is not None else list(baseline.get("extraAvatars") or [])
+            if item.target_id and keep_extras is not None and baseline.get("altAvatar"):
+                if baseline["altAvatar"] not in base_kept:
+                    data["altAvatar"] = None
+            merged_extras = []
+            for fn in [*base_kept, *pending_extras]:
+                if fn and fn != data.get("avatar") and fn != data.get("altAvatar") and fn not in merged_extras:
+                    merged_extras.append(fn)
+            data["extraAvatars"] = merged_extras[:5]
+
         profile = AdminProfile.model_validate(data)
         validate_references(profile, storage / "public")
         apply_member(member, profile)
         item.status, item.member_id, item.reviewed_at = "approved", member.id, int(now * 1000)
         old = item.avatar
         item.avatar = None
+        item.profile = clean_sub_profile
         touch_members(db, now)
         audit(db, now, ip, "submission.approved", identifier, actor)
         if effective_settings(engine, request.app.state.settings).github_pat:
             enqueue_sync(db, member)
     if old:
         remove_pending(storage / "pending" / old)
+    for ex_name in pending_extras:
+        remove_pending(storage / "pending" / ex_name)
     return {"status": "approved", "memberId": member.id}
 
 
@@ -258,10 +343,17 @@ def reject(identifier: str, request: Request, actor: Admin):
         if item.status != "pending":
             raise APIError(409, "VALIDATION_ERROR", "该申请已通过")
         old, item.avatar = item.avatar, None
+        pending_extras = list(item.profile.get("pendingExtraAvatars") or [])
+        item.profile = {
+            k: v for k, v in item.profile.items()
+            if k not in {"pendingExtraAvatars", "keepExtraAvatars"}
+        }
         item.status, item.reviewed_at = "rejected", int(now * 1000)
         audit(db, now, ip, "submission.rejected", identifier, actor)
     if old:
         remove_pending(storage / "pending" / old)
+    for ex_name in pending_extras:
+        remove_pending(storage / "pending" / ex_name)
     return {"status": "rejected"}
 
 
@@ -291,8 +383,9 @@ async def update_member(identifier: str, request: Request, actor: Admin):
 
 async def change_member(request, actor, identifier):
     image = None
+    extra_images = []
     if request.headers.get("content-type", "").startswith("multipart/form-data"):
-        async with form_parts(request) as (fields, upload):
+        async with form_parts_with_extras(request) as (fields, upload, extra_uploads):
             raw = fields.pop("profile", "{}")
             import json
             try:
@@ -304,18 +397,27 @@ async def change_member(request, actor, identifier):
             data.update(fields)
             if upload:
                 image = await run_in_threadpool(normalize_avatar, upload.file)
+            extra_images = [
+                await run_in_threadpool(normalize_avatar, item.file) for item in extra_uploads
+            ]
     else:
         data = await json_object(request)
-    return await run_in_threadpool(save_member, request, actor, identifier, data, image)
+    return await run_in_threadpool(save_member, request, actor, identifier, data, image, extra_images)
 
 
-def save_member(request, actor, identifier, data, image):
+def save_member(request, actor, identifier, data, image, extra_images=()):
     engine, storage, ip, now = resources(request)
     with new_files() as add_file, write_session(engine) as db:
         if image:
             filename, body = image
             add_file(storage / "public" / filename, body)
             data["avatar"] = filename
+        if extra_images:
+            base_extras = list(data.get("extraAvatars") or [])
+            for ex_name, ex_body in extra_images:
+                add_file(storage / "public" / ex_name, ex_body)
+                base_extras.append(ex_name)
+            data["extraAvatars"] = base_extras[:5]
         if identifier:
             member = lookup(db, Member, identifier)
             payload = AdminProfile.model_validate({**admin_data(member), **data})

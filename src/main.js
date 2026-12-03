@@ -7,14 +7,29 @@ let currentCaptchaId = '';
 let isSubmittingOnline = false;
 let lastBackendUpdatedAt = 0;
 let lastBackendSyncTick = 0;
-let draftAvatarDataUri = '';
-let draftAvatarFileName = '';
-let draftRestoredAvatarFile = null;
 let draftSaveTimer = 0;
+let cropCommitTimer = 0;
 let kitSubmissionMode = 'create';
 let selectedTargetMemberId = '';
 
-const DRAFT_STORAGE_KEY = 'ai_physics_submission_draft_v1';
+// 照片工作台状态：1 张封面正照 + 最多 5 张点击切换生活照
+const MAX_EXTRA_PHOTOS = 5;
+const CROP_EXPORT_SIZE = 840;
+let kitCoverPhoto = {
+  sourceDataUri: '',
+  croppedDataUri: '',
+  existingUrl: '',
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  rotation: 0,
+};
+let kitExtraPhotos = []; // 元素为 { kind: 'existing', url, rawRef } 或 { kind: 'new', sourceDataUri, croppedDataUri, zoom, panX, panY, rotation }
+let activeCropTarget = { type: 'cover', index: -1 };
+let activeCropImgObj = null;
+let livePreviewCycleIdx = 0;
+
+const DRAFT_STORAGE_KEY = 'ai_physics_submission_draft_v2';
 const RUNTIME_API_KEY = 'ai_physics_runtime_api_base';
 const REMOTE_SITE_JSON_URL =
   'https://raw.githubusercontent.com/MrJQ-Huang/AI-Physics-homepage/main/01-content/site.json';
@@ -27,7 +42,7 @@ try {
 }
 
 const activePortraitIndexMap = {};
-const toggledAltAvatarMap = {};
+const memberPhotoIndexMap = {};
 const staticMembersById = Object.fromEntries(
   (initialLabData.members || []).map((m) => [m.id, m])
 );
@@ -65,7 +80,7 @@ async function discoverLatestApiBaseUrl() {
   }
 }
 
-function compressAvatarToDataUri(file) {
+function loadMasterImageDataUri(file) {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onerror = () => resolve('');
@@ -73,7 +88,7 @@ function compressAvatarToDataUri(file) {
       const img = new Image();
       img.onerror = () => resolve(typeof reader.result === 'string' ? reader.result : '');
       img.onload = () => {
-        const maxSide = 800;
+        const maxSide = 1600;
         let { width, height } = img;
         if (width > maxSide || height > maxSide) {
           const ratio = Math.min(maxSide / width, maxSide / height);
@@ -90,7 +105,7 @@ function compressAvatarToDataUri(file) {
         }
         ctx.drawImage(img, 0, 0, width, height);
         const outMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        resolve(canvas.toDataURL(outMime, 0.88));
+        resolve(canvas.toDataURL(outMime, 0.92));
       };
       img.src = String(reader.result || '');
     };
@@ -183,9 +198,35 @@ function getInitials(name = '', nameEn = '') {
     .slice(0, 2);
 }
 
-function renderAvatar(member) {
-  if (member.avatarUrl) {
-    return `<img src="${escapeHtml(assetUrl(member.avatarUrl))}" alt="${escapeHtml(member.name)}" loading="lazy" />`;
+function getMemberPhotoReel(member) {
+  if (!member) return [];
+  const rawExtras =
+    Array.isArray(member.extraAvatarUrls) && member.extraAvatarUrls.length
+      ? member.extraAvatarUrls
+      : member.altAvatarUrl
+        ? [member.altAvatarUrl]
+        : [];
+  const reel = [];
+  for (const raw of [member.avatarUrl, ...rawExtras]) {
+    if (!raw) continue;
+    const resolved = assetUrl(raw);
+    if (resolved && !reel.includes(resolved)) reel.push(resolved);
+  }
+  return reel;
+}
+
+function formatPhotoCycleBadge(idx, total) {
+  if (total <= 1) return '';
+  if (total === 2) return idx === 0 ? '📷' : '↺ 还原';
+  if (idx === 0) return `📷 1/${total}`;
+  if (idx === total - 1) return `↺ ${idx + 1}/${total}`;
+  return `📷 ${idx + 1}/${total}`;
+}
+
+function renderAvatar(member, forcedSrc = '') {
+  const src = forcedSrc || (member.avatarUrl ? assetUrl(member.avatarUrl) : '');
+  if (src) {
+    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(member.name)}" loading="lazy" />`;
   }
   return `
     <div class="paper-monogram">
@@ -534,25 +575,28 @@ function buildGalleryHtml() {
           <div class="copi-row">
             ${copiList
               .map((copi) => {
-                const hasEgg = Boolean(copi.altAvatarUrl);
-                const showingAlt = Boolean(toggledAltAvatarMap[copi.id]);
-                const displayUrl = showingAlt && copi.altAvatarUrl ? copi.altAvatarUrl : copi.avatarUrl;
+                const reel = getMemberPhotoReel(copi);
+                const hasEgg = reel.length > 1;
+                const curIdx = hasEgg ? (memberPhotoIndexMap[copi.id] || 0) % reel.length : 0;
+                const displayUrl = reel[curIdx] || '';
                 if (hasEgg) {
-                  const preload = new Image();
-                  preload.src = assetUrl(copi.altAvatarUrl);
+                  reel.slice(1).forEach((u) => {
+                    const preload = new Image();
+                    preload.src = u;
+                  });
                 }
                 return `
               <article class="copi-sheet reveal" data-member-id="${escapeHtml(copi.id)}">
                 <div
                   class="copi-pic ${hasEgg ? 'has-easter-egg' : ''}"
-                  ${hasEgg ? `data-egg-toggle="${escapeHtml(copi.id)}" data-primary-src="${escapeHtml(assetUrl(copi.avatarUrl))}" data-alt-src="${escapeHtml(assetUrl(copi.altAvatarUrl))}" title="点击切换照片"` : ''}
+                  ${hasEgg ? `data-cycle-member="${escapeHtml(copi.id)}" title="点击切换生活照 (${curIdx + 1}/${reel.length})"` : ''}
                 >
                   ${
                     displayUrl
-                      ? `<img src="${escapeHtml(assetUrl(displayUrl))}" alt="${escapeHtml(copi.name)}" loading="lazy" />`
+                      ? `<img src="${escapeHtml(displayUrl)}" alt="${escapeHtml(copi.name)}" loading="lazy" />`
                       : renderAvatar(copi)
                   }
-                  ${hasEgg ? `<span class="easter-egg-dot">${showingAlt ? '↺ 还原' : '📷'}</span>` : ''}
+                  ${hasEgg ? `<span class="easter-egg-dot">${escapeHtml(formatPhotoCycleBadge(curIdx, reel.length))}</span>` : ''}
                 </div>
                 <div>
                   <h3 class="copi-sheet-name">
@@ -605,18 +649,34 @@ function buildGalleryHtml() {
 
         <div class="scholars-grid">
           ${filteredMembers
-            .map(
-              (m) => `
+            .map((m) => {
+              const reel = getMemberPhotoReel(m);
+              const hasEgg = reel.length > 1;
+              const curIdx = hasEgg ? (memberPhotoIndexMap[m.id] || 0) % reel.length : 0;
+              const displayUrl = reel[curIdx] || '';
+              if (hasEgg) {
+                reel.slice(1).forEach((u) => {
+                  const preload = new Image();
+                  preload.src = u;
+                });
+              }
+              return `
             <article class="scholar-card reveal visible" data-member-id="${escapeHtml(m.id)}">
-              <div class="scholar-portrait">${renderAvatar(m)}</div>
+              <div
+                class="scholar-portrait ${hasEgg ? 'has-easter-egg' : ''}"
+                ${hasEgg ? `data-cycle-member="${escapeHtml(m.id)}" title="点击切换照片 (${curIdx + 1}/${reel.length})"` : ''}
+              >
+                ${renderAvatar(m, displayUrl)}
+                ${hasEgg ? `<span class="easter-egg-dot">${escapeHtml(formatPhotoCycleBadge(curIdx, reel.length))}</span>` : ''}
+              </div>
               <div>
                 <div class="scholar-meta">${escapeHtml(m.title || ROLE_LABELS[m.role] || '')}</div>
                 <h4 class="scholar-name">${escapeHtml(m.name)}</h4>
               </div>
               <p class="scholar-topic">${escapeHtml(m.research || m.motto || '')}</p>
             </article>
-          `
-            )
+          `;
+            })
             .join('')}
         </div>
       </div>
@@ -749,15 +809,61 @@ function buildGalleryHtml() {
             <label>年级 / 职称头衔</label>
             <input name="title" maxlength="80" placeholder="例如：2026 级硕士研究生" />
           </div>
-          <div class="kit-item full">
-            <label>自选个人头像 (支持 JPG / PNG / WebP，<= 5MB)</label>
-            <div style="display:flex;gap:12px;align-items:center">
-              <input name="avatar" id="kitAvatarName" placeholder="点击右侧按钮选择本地头像图片..." style="flex:1" readonly />
-              <label style="padding:9px 14px;border:1px solid var(--ink-primary);cursor:pointer;font-size:0.82rem;white-space:nowrap">
-                选择头像上传
-                <input type="file" name="avatarFile" id="kitAvatarFile" accept="image/jpeg,image/png,image/webp" style="display:none" />
-              </label>
-              <img id="kitAvatarPreview" alt="" style="width:44px;height:44px;object-fit:cover;display:none;border:1px solid var(--rule-line)" />
+          <div class="kit-photo-workbench" id="kitPhotoWorkbench">
+            <div class="kit-photo-slots">
+              <div class="kit-slot-group">
+                <div class="kit-slot-title">
+                  <span>① 封面正照 (主页默认展示)</span>
+                </div>
+                <div class="kit-thumbs-row">
+                  <div class="kit-thumb-tile active" id="kitCoverThumbTile" title="点击在下方画布中裁剪调整封面构图">
+                    <span style="font-size:0.7rem;color:var(--ink-muted)">待上传</span>
+                  </div>
+                  <label class="kit-mini-btn" style="cursor:pointer">
+                    上传 / 更换封面
+                    <input type="file" id="kitAvatarFile" accept="image/jpeg,image/png,image/webp" style="display:none" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="kit-slot-group">
+                <div class="kit-slot-title">
+                  <span>② 点击切换生活照 / 彩蛋照 (选填，最多 5 张，主页点照片循环切换)</span>
+                </div>
+                <div class="kit-thumbs-row" id="kitExtraThumbsRow"></div>
+                <input type="file" id="kitExtraFilesInput" accept="image/jpeg,image/png,image/webp" multiple style="display:none" />
+              </div>
+            </div>
+
+            <div class="kit-studio-grid">
+              <div class="kit-crop-column">
+                <div class="kit-slot-title">
+                  <span id="kitCropTargetLabel">✂ 1:1 构图裁剪台（鼠标按住画面拖动移位 · 滚轮或滑块缩放）</span>
+                </div>
+                <div class="kit-crop-stage" id="kitCropStage">
+                  <canvas id="kitCropCanvas" width="840" height="840"></canvas>
+                  <div class="kit-crop-grid-overlay"></div>
+                  <div class="kit-crop-empty" id="kitCropEmptyHint">上传照片或点击上方缩略图后<br/>可在此自由拖动与缩放裁剪</div>
+                </div>
+                <div class="kit-crop-controls">
+                  <div class="kit-zoom-row">
+                    <span>缩放</span>
+                    <input type="range" id="kitCropZoom" min="100" max="300" step="2" value="100" />
+                    <span id="kitCropZoomVal">100%</span>
+                  </div>
+                  <div class="kit-mini-btns">
+                    <button type="button" class="kit-mini-btn" id="kitCropResetBtn">↺ 居中复原</button>
+                    <button type="button" class="kit-mini-btn" id="kitCropRotateBtn">⟳ 旋转 90°</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="kit-preview-column">
+                <div class="kit-slot-title">
+                  <span>👁 主页卡片 1:1 实景预览（点击卡片头像可测试切换）</span>
+                </div>
+                <div class="kit-live-card-shell" id="kitLiveCardPreview"></div>
+              </div>
             </div>
           </div>
           <div class="kit-item full">
@@ -845,10 +951,20 @@ function showMemberDrawer(memberId) {
   const body = document.getElementById('memberDrawerBody');
   if (!body) return;
 
+  const reel = getMemberPhotoReel(member);
+  const hasMulti = reel.length > 1;
+  let drawerIdx = hasMulti ? (memberPhotoIndexMap[member.id] || 0) % reel.length : 0;
+
   body.innerHTML = `
     <div style="display:flex;gap:22px;align-items:center;margin:14px 0 24px">
-      <div style="width:94px;height:94px;overflow:hidden;border:1px solid var(--rule-line);background:var(--paper-warm);flex-shrink:0;display:grid;place-items:center">
-        ${renderAvatar(member)}
+      <div
+        id="drawerAvatarBox"
+        class="${hasMulti ? 'has-easter-egg' : ''}"
+        style="position:relative;width:96px;height:96px;overflow:hidden;border:1px solid var(--rule-line);background:var(--paper-warm);flex-shrink:0;display:grid;place-items:center;${hasMulti ? 'cursor:pointer' : ''}"
+        ${hasMulti ? `title="点击切换照片 (${drawerIdx + 1}/${reel.length})"` : ''}
+      >
+        ${renderAvatar(member, reel[drawerIdx] || '')}
+        ${hasMulti ? `<span class="easter-egg-dot" style="opacity:1;transform:none">${escapeHtml(formatPhotoCycleBadge(drawerIdx, reel.length))}</span>` : ''}
       </div>
       <div>
         <div class="scholar-meta">${escapeHtml(ROLE_LABELS[member.role] || member.role)}</div>
@@ -873,6 +989,17 @@ function showMemberDrawer(memberId) {
       }
     </div>
   `;
+  if (hasMulti) {
+    document.getElementById('drawerAvatarBox')?.addEventListener('click', () => {
+      drawerIdx = (drawerIdx + 1) % reel.length;
+      memberPhotoIndexMap[member.id] = drawerIdx;
+      const box = document.getElementById('drawerAvatarBox');
+      const img = box?.querySelector('img');
+      const dot = box?.querySelector('.easter-egg-dot');
+      if (img) img.src = reel[drawerIdx];
+      if (dot) dot.textContent = formatPhotoCycleBadge(drawerIdx, reel.length);
+    });
+  }
   document.getElementById('drawerEditMemberBtn')?.addEventListener('click', () => {
     closeModal('memberDrawerModal');
     openModal('memberKitModal');
@@ -939,24 +1066,28 @@ function bindEvents() {
     el.addEventListener('click', () => showMemberDrawer(el.dataset.memberId));
   });
 
-  // 导师头像低调隐藏彩蛋：仅当鼠标移至头像并点击时切换另一张生活照（阻止冒泡打开抽屉）
-  document.querySelectorAll('[data-egg-toggle]').forEach((picBox) => {
+  // 导师与学者头像多张生活照点击循环切换（阻止冒泡打开抽屉）
+  document.querySelectorAll('[data-cycle-member]').forEach((picBox) => {
     picBox.addEventListener('click', (e) => {
       e.stopPropagation();
-      const id = picBox.dataset.eggToggle;
-      const nextState = !toggledAltAvatarMap[id];
-      toggledAltAvatarMap[id] = nextState;
+      const id = picBox.dataset.cycleMember;
+      const member = (labData.members || []).find((m) => m.id === id);
+      const reel = getMemberPhotoReel(member);
+      if (reel.length <= 1) return;
+      const nextIdx = ((memberPhotoIndexMap[id] || 0) + 1) % reel.length;
+      memberPhotoIndexMap[id] = nextIdx;
       const img = picBox.querySelector('img');
       const dot = picBox.querySelector('.easter-egg-dot');
-      const targetSrc = nextState ? picBox.dataset.altSrc : picBox.dataset.primarySrc;
+      const targetSrc = reel[nextIdx];
       if (img && targetSrc) {
         img.classList.add('switching');
         setTimeout(() => {
           img.src = targetSrc;
-          if (dot) dot.textContent = nextState ? '↺ 还原' : '📷';
+          if (dot) dot.textContent = formatPhotoCycleBadge(nextIdx, reel.length);
+          picBox.title = `点击切换照片 (${nextIdx + 1}/${reel.length})`;
           img.onload = () => img.classList.remove('switching');
           setTimeout(() => img.classList.remove('switching'), 120);
-        }, 130);
+        }, 125);
       }
     });
   });
@@ -1015,6 +1146,7 @@ function bindEvents() {
   document.getElementById('openMemberKitBtn')?.addEventListener('click', () => {
     openModal('memberKitModal');
     restoreKitDraft();
+    refreshPhotoWorkbenchUI();
     loadCaptcha();
   });
 
@@ -1025,6 +1157,7 @@ function bindEvents() {
         clearKitDraft(true);
       }
       applyKitMode(nextMode, selectedTargetMemberId, false);
+      refreshPhotoWorkbenchUI();
       scheduleSaveKitDraft();
     });
   });
@@ -1064,27 +1197,16 @@ function bindEvents() {
   });
 
   const kitFormEl = document.getElementById('memberKitForm');
-  kitFormEl?.addEventListener('input', () => scheduleSaveKitDraft());
-  kitFormEl?.addEventListener('change', () => scheduleSaveKitDraft());
-
-  const avatarInput = document.getElementById('kitAvatarFile');
-  avatarInput?.addEventListener('change', async () => {
-    const file = avatarInput.files?.[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      showKitFeedback('头像图片体积不能超过 5 MB，请压缩后重试。', false);
-      avatarInput.value = '';
-      return;
-    }
-    draftRestoredAvatarFile = null;
-    draftAvatarFileName = file.name;
-    document.getElementById('kitAvatarName').value = file.name;
-    const prev = document.getElementById('kitAvatarPreview');
-    prev.src = URL.createObjectURL(file);
-    prev.style.display = 'block';
-    draftAvatarDataUri = await compressAvatarToDataUri(file);
-    saveKitDraftNow();
+  kitFormEl?.addEventListener('input', () => {
+    renderLiveHomepageCardPreview();
+    scheduleSaveKitDraft();
   });
+  kitFormEl?.addEventListener('change', () => {
+    renderLiveHomepageCardPreview();
+    scheduleSaveKitDraft();
+  });
+
+  bindPhotoWorkbenchEvents();
 
   document.getElementById('memberKitForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1123,6 +1245,10 @@ function bindEvents() {
       payload.append('inviteCode', String(fd.get('inviteCode') || '').trim());
       if (kitSubmissionMode === 'update' && selectedTargetMemberId) {
         payload.append('targetMemberId', selectedTargetMemberId);
+        const keptRefs = kitExtraPhotos
+          .filter((item) => item.kind === 'existing' && item.rawRef)
+          .map((item) => item.rawRef);
+        payload.append('keepExtraAvatars', JSON.stringify(keptRefs));
       }
       payload.append('name', String(fd.get('name') || '').trim());
       payload.append('nameEn', String(fd.get('nameEn') || '').trim());
@@ -1134,10 +1260,17 @@ function bindEvents() {
       payload.append('github', String(fd.get('github') || '').trim());
       payload.append('bodyRaw', String(fd.get('body') || '').trim());
 
-      const avatarFile = document.getElementById('kitAvatarFile')?.files?.[0] || draftRestoredAvatarFile;
-      if (avatarFile && avatarFile.size > 0) {
-        payload.append('avatarFile', avatarFile);
+      if (kitCoverPhoto.croppedDataUri) {
+        const coverFile = dataUriToFile(kitCoverPhoto.croppedDataUri, 'cover-portrait.jpg');
+        if (coverFile) payload.append('avatarFile', coverFile);
       }
+      kitExtraPhotos
+        .filter((item) => item.kind === 'new' && item.croppedDataUri)
+        .slice(0, MAX_EXTRA_PHOTOS)
+        .forEach((item, idx) => {
+          const exFile = dataUriToFile(item.croppedDataUri, `lifestyle-${idx + 1}.jpg`);
+          if (exFile) payload.append('extraAvatarFiles', exFile);
+        });
       return payload;
     };
 
@@ -1190,15 +1323,11 @@ function bindEvents() {
       } else {
         setOfflineFallbackVisible(false);
         const wasUpdate = kitSubmissionMode === 'update';
-        clearKitDraft(false);
-        formEl.reset();
-        applyKitMode('create', '', false);
+        clearKitDraft(true);
         showKitFeedback(
-          `✓ ${wasUpdate ? '档案修改申请已提交！管理员审核通过后将自动更新您的主页内容。' : resJson.message || '提交成功！待管理员审核通过后将在门户展示。'}（回执单号：${resJson.submissionId || 'OK'}）`,
+          `✓ ${wasUpdate ? '档案修改申请已提交！管理员审核通过后将自动更新您的主页内容与生活照。' : resJson.message || '提交成功！待管理员审核通过后将在门户展示。'}（回执单号：${resJson.submissionId || 'OK'}）`,
           true
         );
-        const prev = document.getElementById('kitAvatarPreview');
-        if (prev) prev.style.display = 'none';
         await loadCaptcha();
       }
     } catch {
@@ -1277,6 +1406,423 @@ function showKitFeedback(msg, isSuccess = false) {
   box.classList.toggle('success', isSuccess);
 }
 
+/* ================= 照片交互裁剪、多生活照管理与主页卡片 1:1 实时预览 ================= */
+
+function getActiveEditablePhotoObj() {
+  if (activeCropTarget.type === 'cover') {
+    return kitCoverPhoto.sourceDataUri ? kitCoverPhoto : null;
+  }
+  const item = kitExtraPhotos[activeCropTarget.index];
+  return item && item.kind === 'new' && item.sourceDataUri ? item : null;
+}
+
+function clampCropPan(photoObj, imgEl) {
+  if (!photoObj || !imgEl) return { panX: 0, panY: 0, scale: 1 };
+  const S = CROP_EXPORT_SIZE;
+  const srcW = imgEl.naturalWidth || 1;
+  const srcH = imgEl.naturalHeight || 1;
+  const rotW = photoObj.rotation % 180 === 0 ? srcW : srcH;
+  const rotH = photoObj.rotation % 180 === 0 ? srcH : srcW;
+  const baseScale = Math.max(S / rotW, S / rotH);
+  const scale = baseScale * (photoObj.zoom || 1);
+  const maxPanX = Math.max(0, (rotW * scale - S) / 2);
+  const maxPanY = Math.max(0, (rotH * scale - S) / 2);
+  photoObj.panX = Math.max(-maxPanX, Math.min(maxPanX, photoObj.panX || 0));
+  photoObj.panY = Math.max(-maxPanY, Math.min(maxPanY, photoObj.panY || 0));
+  return { panX: photoObj.panX, panY: photoObj.panY, scale };
+}
+
+function drawActiveCropCanvas(commitOutput = true) {
+  const canvas = document.getElementById('kitCropCanvas');
+  const emptyHint = document.getElementById('kitCropEmptyHint');
+  const zoomInput = document.getElementById('kitCropZoom');
+  const zoomVal = document.getElementById('kitCropZoomVal');
+  const targetLabel = document.getElementById('kitCropTargetLabel');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const photoObj = getActiveEditablePhotoObj();
+  if (targetLabel) {
+    targetLabel.textContent =
+      activeCropTarget.type === 'cover'
+        ? '✂ 正在调整：封面正照（按住画面拖动移位 · 滚轮/滑块缩放）'
+        : `✂ 正在调整：生活照 #${activeCropTarget.index + 1}（按住画面拖动移位 · 滚轮/滑块缩放）`;
+  }
+
+  if (!photoObj || !activeCropImgObj) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (emptyHint) {
+      emptyHint.style.display = 'grid';
+      emptyHint.innerHTML =
+        activeCropTarget.type === 'cover' && kitCoverPhoto.existingUrl
+          ? '当前正在使用线上已有封面<br/>上传新照片后可在此自由拖动与裁剪'
+          : '上传新照片或点击上方新图片缩略图<br/>可在此自由拖动移位与缩放构图';
+    }
+    if (zoomInput) {
+      zoomInput.value = '100';
+      zoomInput.disabled = true;
+    }
+    if (zoomVal) zoomVal.textContent = '100%';
+    return;
+  }
+
+  if (emptyHint) emptyHint.style.display = 'none';
+  if (zoomInput) {
+    zoomInput.disabled = false;
+    zoomInput.value = String(Math.round((photoObj.zoom || 1) * 100));
+  }
+  if (zoomVal) zoomVal.textContent = `${Math.round((photoObj.zoom || 1) * 100)}%`;
+
+  const S = CROP_EXPORT_SIZE;
+  const { panX, panY, scale } = clampCropPan(photoObj, activeCropImgObj);
+  ctx.clearRect(0, 0, S, S);
+  ctx.fillStyle = '#f6f5f0';
+  ctx.fillRect(0, 0, S, S);
+  ctx.save();
+  ctx.translate(S / 2 + panX, S / 2 + panY);
+  ctx.rotate(((photoObj.rotation || 0) * Math.PI) / 180);
+  ctx.drawImage(
+    activeCropImgObj,
+    (-activeCropImgObj.naturalWidth * scale) / 2,
+    (-activeCropImgObj.naturalHeight * scale) / 2,
+    activeCropImgObj.naturalWidth * scale,
+    activeCropImgObj.naturalHeight * scale
+  );
+  ctx.restore();
+
+  if (commitOutput) {
+    window.clearTimeout(cropCommitTimer);
+    cropCommitTimer = window.setTimeout(() => {
+      photoObj.croppedDataUri = canvas.toDataURL('image/jpeg', 0.88);
+      renderPhotoSlotsStrip();
+      renderLiveHomepageCardPreview();
+      scheduleSaveKitDraft();
+    }, 50);
+  }
+}
+
+function selectCropTarget(type, index = -1) {
+  activeCropTarget = { type, index };
+  if (type === 'cover') {
+    livePreviewCycleIdx = 0;
+  } else if (index >= 0) {
+    const hasCover = Boolean(kitCoverPhoto.croppedDataUri || kitCoverPhoto.existingUrl);
+    livePreviewCycleIdx = (hasCover ? 1 : 0) + index;
+  }
+  const photoObj = getActiveEditablePhotoObj();
+  if (!photoObj) {
+    activeCropImgObj = null;
+    renderPhotoSlotsStrip();
+    drawActiveCropCanvas(false);
+    renderLiveHomepageCardPreview();
+    return;
+  }
+  const img = new Image();
+  img.onload = () => {
+    activeCropImgObj = img;
+    if (!photoObj.croppedDataUri) {
+      // 首次载入默认生成裁剪结果
+      drawActiveCropCanvas(true);
+    } else {
+      drawActiveCropCanvas(false);
+    }
+    renderPhotoSlotsStrip();
+    renderLiveHomepageCardPreview();
+  };
+  img.src = photoObj.sourceDataUri;
+}
+
+function renderPhotoSlotsStrip() {
+  const coverTile = document.getElementById('kitCoverThumbTile');
+  if (coverTile) {
+    coverTile.classList.toggle('active', activeCropTarget.type === 'cover');
+    const coverSrc = kitCoverPhoto.croppedDataUri || kitCoverPhoto.existingUrl;
+    if (coverSrc) {
+      coverTile.innerHTML = `<img src="${escapeHtml(coverSrc)}" alt="封面" /><span class="kit-thumb-tag">封面</span>`;
+    } else {
+      coverTile.innerHTML = `<span style="font-size:0.7rem;color:var(--ink-muted)">待上传</span>`;
+    }
+  }
+
+  const row = document.getElementById('kitExtraThumbsRow');
+  if (!row) return;
+  row.innerHTML = '';
+
+  kitExtraPhotos.forEach((item, idx) => {
+    const tile = document.createElement('div');
+    tile.className = `kit-thumb-tile ${activeCropTarget.type === 'extra' && activeCropTarget.index === idx ? 'active' : ''}`;
+    const src = item.kind === 'new' ? item.croppedDataUri || item.sourceDataUri : item.url;
+    tile.title = item.kind === 'new' ? `点击在下方裁剪调整生活照 #${idx + 1}` : `已上线生活照 #${idx + 1}`;
+    tile.innerHTML = `
+      <img src="${escapeHtml(src)}" alt="生活照 ${idx + 1}" />
+      <span class="kit-thumb-tag">生活 ${idx + 1}</span>
+    `;
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'kit-thumb-del';
+    delBtn.textContent = '✕';
+    delBtn.title = '移除这张生活照';
+    delBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      kitExtraPhotos.splice(idx, 1);
+      livePreviewCycleIdx = 0;
+      selectCropTarget('cover', -1);
+      scheduleSaveKitDraft();
+    });
+    tile.appendChild(delBtn);
+    tile.addEventListener('click', () => {
+      if (item.kind === 'new') {
+        selectCropTarget('extra', idx);
+      } else {
+        const hasCover = Boolean(kitCoverPhoto.croppedDataUri || kitCoverPhoto.existingUrl);
+        livePreviewCycleIdx = (hasCover ? 1 : 0) + idx;
+        renderLiveHomepageCardPreview();
+      }
+    });
+    row.appendChild(tile);
+  });
+
+  if (kitExtraPhotos.length < MAX_EXTRA_PHOTOS) {
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'kit-thumb-add';
+    addBtn.innerHTML = `<strong style="font-size:1rem;line-height:1">+</strong><span>生活照 (${kitExtraPhotos.length}/${MAX_EXTRA_PHOTOS})</span>`;
+    addBtn.addEventListener('click', () => {
+      document.getElementById('kitExtraFilesInput')?.click();
+    });
+    row.appendChild(addBtn);
+  }
+}
+
+function getPreviewPhotoReel() {
+  const coverSrc = kitCoverPhoto.croppedDataUri || kitCoverPhoto.existingUrl;
+  const extras = kitExtraPhotos
+    .map((p) => (p.kind === 'new' ? p.croppedDataUri || p.sourceDataUri : p.url))
+    .filter(Boolean);
+  return [coverSrc, ...extras].filter(Boolean);
+}
+
+function renderLiveHomepageCardPreview() {
+  const wrap = document.getElementById('kitLiveCardPreview');
+  const form = document.getElementById('memberKitForm');
+  if (!wrap || !form) return;
+
+  const fd = new FormData(form);
+  const name = String(fd.get('name') || '').trim() || '您的姓名';
+  const nameEn = String(fd.get('nameEn') || '').trim() || 'Your Name';
+  const role = String(fd.get('role') || 'master');
+  const title = String(fd.get('title') || '').trim() || ROLE_LABELS[role] || '课题组成员';
+  const topic = String(fd.get('research') || fd.get('motto') || '').trim() || '在此实时预览主页展示效果…';
+
+  const reel = getPreviewPhotoReel();
+  if (livePreviewCycleIdx >= reel.length) livePreviewCycleIdx = 0;
+  const currentSrc = reel[livePreviewCycleIdx] || '';
+  const hasMulti = reel.length > 1;
+
+  wrap.innerHTML = `
+    <article class="scholar-card">
+      <div
+        class="scholar-portrait ${hasMulti ? 'has-easter-egg' : ''}"
+        id="kitPreviewCardPortrait"
+        ${hasMulti ? 'title="点击测试多张照片切换效果"' : ''}
+      >
+        ${
+          currentSrc
+            ? `<img src="${escapeHtml(currentSrc)}" alt="${escapeHtml(name)}" />`
+            : `<div class="paper-monogram"><span class="glyph">${escapeHtml(getInitials(name, nameEn))}</span><span class="role-tag">${escapeHtml(role.toUpperCase())}</span></div>`
+        }
+        ${
+          hasMulti
+            ? `<span class="easter-egg-dot" style="opacity:1;transform:none">${escapeHtml(formatPhotoCycleBadge(livePreviewCycleIdx, reel.length))} 点击测试</span>`
+            : ''
+        }
+      </div>
+      <div>
+        <div class="scholar-meta">${escapeHtml(title)}</div>
+        <h4 class="scholar-name">${escapeHtml(name)}</h4>
+      </div>
+      <p class="scholar-topic">${escapeHtml(topic)}</p>
+    </article>
+  `;
+
+  if (hasMulti) {
+    document.getElementById('kitPreviewCardPortrait')?.addEventListener('click', () => {
+      livePreviewCycleIdx = (livePreviewCycleIdx + 1) % reel.length;
+      renderLiveHomepageCardPreview();
+    });
+  }
+}
+
+function refreshPhotoWorkbenchUI() {
+  selectCropTarget(activeCropTarget.type, activeCropTarget.index);
+}
+
+function bindPhotoWorkbenchEvents() {
+  document.getElementById('kitCoverThumbTile')?.addEventListener('click', () => {
+    selectCropTarget('cover', -1);
+  });
+
+  const coverInput = document.getElementById('kitAvatarFile');
+  coverInput?.addEventListener('change', async () => {
+    const file = coverInput.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showKitFeedback('封面照片体积不能超过 5 MB，请压缩后重试。', false);
+      coverInput.value = '';
+      return;
+    }
+    const masterUri = await loadMasterImageDataUri(file);
+    coverInput.value = '';
+    if (!masterUri) return;
+    kitCoverPhoto = {
+      sourceDataUri: masterUri,
+      croppedDataUri: '',
+      existingUrl: '',
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      rotation: 0,
+    };
+    selectCropTarget('cover', -1);
+  });
+
+  const extraInput = document.getElementById('kitExtraFilesInput');
+  extraInput?.addEventListener('change', async () => {
+    const files = Array.from(extraInput.files || []);
+    extraInput.value = '';
+    if (!files.length) return;
+    const remain = MAX_EXTRA_PHOTOS - kitExtraPhotos.length;
+    if (remain <= 0) {
+      showKitFeedback(`生活照最多可添加 ${MAX_EXTRA_PHOTOS} 张。`, false);
+      return;
+    }
+    let lastAddedIdx = -1;
+    for (const file of files.slice(0, remain)) {
+      if (file.size > 5 * 1024 * 1024) {
+        showKitFeedback(`图片「${file.name}」超过 5 MB，已跳过。`, false);
+        continue;
+      }
+      const masterUri = await loadMasterImageDataUri(file);
+      if (!masterUri) continue;
+      kitExtraPhotos.push({
+        kind: 'new',
+        sourceDataUri: masterUri,
+        croppedDataUri: '',
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        rotation: 0,
+      });
+      lastAddedIdx = kitExtraPhotos.length - 1;
+      // 立即同步生成初始 1:1 裁剪图，确保多选上传时每一张都有高清预览图
+      await new Promise((resolve) => {
+        const tempImg = new Image();
+        tempImg.onload = () => {
+          const item = kitExtraPhotos[lastAddedIdx];
+          const c = document.createElement('canvas');
+          c.width = CROP_EXPORT_SIZE;
+          c.height = CROP_EXPORT_SIZE;
+          const cctx = c.getContext('2d');
+          const { panX, panY, scale } = clampCropPan(item, tempImg);
+          cctx.fillStyle = '#f6f5f0';
+          cctx.fillRect(0, 0, CROP_EXPORT_SIZE, CROP_EXPORT_SIZE);
+          cctx.save();
+          cctx.translate(CROP_EXPORT_SIZE / 2 + panX, CROP_EXPORT_SIZE / 2 + panY);
+          cctx.drawImage(
+            tempImg,
+            (-tempImg.naturalWidth * scale) / 2,
+            (-tempImg.naturalHeight * scale) / 2,
+            tempImg.naturalWidth * scale,
+            tempImg.naturalHeight * scale
+          );
+          cctx.restore();
+          item.croppedDataUri = c.toDataURL('image/jpeg', 0.88);
+          resolve();
+        };
+        tempImg.onerror = () => resolve();
+        tempImg.src = masterUri;
+      });
+    }
+    if (lastAddedIdx >= 0) {
+      selectCropTarget('extra', lastAddedIdx);
+    }
+  });
+
+  const stage = document.getElementById('kitCropStage');
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+
+  stage?.addEventListener('pointerdown', (e) => {
+    const photoObj = getActiveEditablePhotoObj();
+    if (!photoObj || !activeCropImgObj) return;
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    stage.setPointerCapture?.(e.pointerId);
+  });
+
+  stage?.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const photoObj = getActiveEditablePhotoObj();
+    if (!photoObj || !activeCropImgObj) return;
+    const rect = stage.getBoundingClientRect();
+    const ratio = CROP_EXPORT_SIZE / Math.max(rect.width, 1);
+    photoObj.panX += (e.clientX - lastX) * ratio;
+    photoObj.panY += (e.clientY - lastY) * ratio;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    drawActiveCropCanvas(true);
+  });
+
+  const stopDrag = () => {
+    dragging = false;
+  };
+  stage?.addEventListener('pointerup', stopDrag);
+  stage?.addEventListener('pointercancel', stopDrag);
+
+  stage?.addEventListener(
+    'wheel',
+    (e) => {
+      const photoObj = getActiveEditablePhotoObj();
+      if (!photoObj || !activeCropImgObj) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.08 : -0.08;
+      photoObj.zoom = Math.max(1, Math.min(3, (photoObj.zoom || 1) + delta));
+      drawActiveCropCanvas(true);
+    },
+    { passive: false }
+  );
+
+  const zoomInput = document.getElementById('kitCropZoom');
+  zoomInput?.addEventListener('input', () => {
+    const photoObj = getActiveEditablePhotoObj();
+    if (!photoObj || !activeCropImgObj) return;
+    photoObj.zoom = Math.max(1, Math.min(3, Number(zoomInput.value || 100) / 100));
+    drawActiveCropCanvas(true);
+  });
+
+  document.getElementById('kitCropResetBtn')?.addEventListener('click', () => {
+    const photoObj = getActiveEditablePhotoObj();
+    if (!photoObj || !activeCropImgObj) return;
+    photoObj.zoom = 1;
+    photoObj.panX = 0;
+    photoObj.panY = 0;
+    photoObj.rotation = 0;
+    drawActiveCropCanvas(true);
+  });
+
+  document.getElementById('kitCropRotateBtn')?.addEventListener('click', () => {
+    const photoObj = getActiveEditablePhotoObj();
+    if (!photoObj || !activeCropImgObj) return;
+    photoObj.rotation = ((photoObj.rotation || 0) + 90) % 360;
+    photoObj.panX = 0;
+    photoObj.panY = 0;
+    drawActiveCropCanvas(true);
+  });
+}
+
 function applyKitMode(mode, preselectMemberId = '', autoFill = true) {
   kitSubmissionMode = mode === 'update' ? 'update' : 'create';
   document.getElementById('kitModeCreateBtn')?.classList.toggle('active', kitSubmissionMode === 'create');
@@ -1292,12 +1838,8 @@ function applyKitMode(mode, preselectMemberId = '', autoFill = true) {
   if (kitSubmissionMode === 'create') {
     selectedTargetMemberId = '';
     if (selectEl) selectEl.value = '';
-    const avatarNameInput = document.getElementById('kitAvatarName');
-    if (avatarNameInput && avatarNameInput.value.startsWith('默认保留')) {
-      avatarNameInput.value = '';
-      const prev = document.getElementById('kitAvatarPreview');
-      if (prev && !draftAvatarDataUri) prev.style.display = 'none';
-    }
+    kitCoverPhoto.existingUrl = '';
+    kitExtraPhotos = kitExtraPhotos.filter((p) => p.kind === 'new');
     return;
   }
 
@@ -1327,28 +1869,36 @@ function populateKitFormFromMember(memberId) {
   form.elements.github.value = m.github || '';
   form.elements.body.value = m.bodyRaw || '';
 
-  const avatarFileEl = document.getElementById('kitAvatarFile');
-  if (avatarFileEl) avatarFileEl.value = '';
-  draftAvatarDataUri = '';
-  draftAvatarFileName = '';
-  draftRestoredAvatarFile = null;
+  kitCoverPhoto = {
+    sourceDataUri: '',
+    croppedDataUri: '',
+    existingUrl: m.avatarUrl ? assetUrl(m.avatarUrl) : '',
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    rotation: 0,
+  };
+  const rawExtras =
+    Array.isArray(m.extraAvatarUrls) && m.extraAvatarUrls.length
+      ? m.extraAvatarUrls
+      : m.altAvatarUrl
+        ? [m.altAvatarUrl]
+        : [];
+  kitExtraPhotos = rawExtras
+    .filter(Boolean)
+    .slice(0, MAX_EXTRA_PHOTOS)
+    .map((u) => ({
+      kind: 'existing',
+      url: assetUrl(u),
+      rawRef: u,
+    }));
 
-  const avatarNameInput = document.getElementById('kitAvatarName');
-  const prev = document.getElementById('kitAvatarPreview');
-  if (m.avatarUrl) {
-    if (avatarNameInput) avatarNameInput.value = '默认保留当前已上线头像（点击右侧可上传新图替换）';
-    if (prev) {
-      prev.src = assetUrl(m.avatarUrl);
-      prev.style.display = 'block';
-    }
-  } else {
-    if (avatarNameInput) avatarNameInput.value = '';
-    if (prev) prev.style.display = 'none';
-  }
+  livePreviewCycleIdx = 0;
+  selectCropTarget('cover', -1);
 
   const statusEl = document.getElementById('kitDraftStatus');
   if (statusEl) {
-    statusEl.textContent = `✓ 已自动载入「${m.name}」的当前主页内容，直接在对应段落修改即可`;
+    statusEl.textContent = `✓ 已自动载入「${m.name}」的当前主页内容与照片，直接修改即可`;
   }
 }
 
@@ -1373,12 +1923,24 @@ function saveKitDraftNow() {
     email: String(fd.get('email') || ''),
     github: String(fd.get('github') || ''),
     body: String(fd.get('body') || ''),
-    avatarName: draftAvatarFileName || '',
-    avatarDataUri: draftAvatarDataUri || '',
+    coverCropped: kitCoverPhoto.croppedDataUri || '',
+    extraItems: kitExtraPhotos.map((p) =>
+      p.kind === 'existing'
+        ? { kind: 'existing', url: p.url, rawRef: p.rawRef }
+        : { kind: 'new', croppedDataUri: p.croppedDataUri || '' }
+    ),
     savedAt: Date.now(),
   };
   const hasContent =
-    draft.name || draft.nameEn || draft.title || draft.research || draft.motto || draft.email || draft.body || draft.avatarDataUri;
+    draft.name ||
+    draft.nameEn ||
+    draft.title ||
+    draft.research ||
+    draft.motto ||
+    draft.email ||
+    draft.body ||
+    draft.coverCropped ||
+    draft.extraItems.length > 0;
   if (!hasContent) return;
   try {
     localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
@@ -1388,9 +1950,11 @@ function saveKitDraftNow() {
       statusEl.textContent = `✓ 草稿已实时暂存于本机 (${t})`;
     }
   } catch {
-    // 若图片过大超出配额则仅存纯文本草稿
     try {
-      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ ...draft, avatarDataUri: '' }));
+      localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({ ...draft, coverCropped: '', extraItems: [] })
+      );
     } catch {
       // ignore
     }
@@ -1414,14 +1978,8 @@ function restoreKitDraft() {
       applyKitMode('update', draft.targetMemberId || '', false);
       if (draft.targetMemberId) {
         const existing = (labData.members || []).find((x) => x.id === draft.targetMemberId);
-        if (existing?.avatarUrl && !draft.avatarDataUri) {
-          const nameInput = document.getElementById('kitAvatarName');
-          const prev = document.getElementById('kitAvatarPreview');
-          if (nameInput) nameInput.value = '默认保留当前已上线头像（点击右侧可上传新图替换）';
-          if (prev) {
-            prev.src = assetUrl(existing.avatarUrl);
-            prev.style.display = 'block';
-          }
+        if (existing?.avatarUrl && !draft.coverCropped) {
+          kitCoverPhoto.existingUrl = assetUrl(existing.avatarUrl);
         }
       }
     } else {
@@ -1435,17 +1993,37 @@ function restoreKitDraft() {
         restoredAny = true;
       }
     }
-    if (draft.avatarDataUri) {
-      draftAvatarDataUri = draft.avatarDataUri;
-      draftAvatarFileName = draft.avatarName || 'restored-avatar.jpg';
-      draftRestoredAvatarFile = dataUriToFile(draftAvatarDataUri, draftAvatarFileName);
-      const nameInput = document.getElementById('kitAvatarName');
-      const prev = document.getElementById('kitAvatarPreview');
-      if (nameInput) nameInput.value = draftAvatarFileName;
-      if (prev) {
-        prev.src = draftAvatarDataUri;
-        prev.style.display = 'block';
-      }
+    if (draft.coverCropped) {
+      kitCoverPhoto = {
+        sourceDataUri: draft.coverCropped,
+        croppedDataUri: draft.coverCropped,
+        existingUrl: '',
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        rotation: 0,
+      };
+      restoredAny = true;
+    }
+    if (Array.isArray(draft.extraItems) && draft.extraItems.length) {
+      kitExtraPhotos = draft.extraItems
+        .map((it) =>
+          it.kind === 'existing'
+            ? { kind: 'existing', url: it.url, rawRef: it.rawRef }
+            : it.croppedDataUri
+              ? {
+                  kind: 'new',
+                  sourceDataUri: it.croppedDataUri,
+                  croppedDataUri: it.croppedDataUri,
+                  zoom: 1,
+                  panX: 0,
+                  panY: 0,
+                  rotation: 0,
+                }
+              : null
+        )
+        .filter(Boolean)
+        .slice(0, MAX_EXTRA_PHOTOS);
       restoredAny = true;
     }
     if (restoredAny) {
@@ -1462,9 +2040,19 @@ function restoreKitDraft() {
 
 function clearKitDraft(resetForm = false) {
   window.clearTimeout(draftSaveTimer);
-  draftAvatarDataUri = '';
-  draftAvatarFileName = '';
-  draftRestoredAvatarFile = null;
+  kitCoverPhoto = {
+    sourceDataUri: '',
+    croppedDataUri: '',
+    existingUrl: '',
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    rotation: 0,
+  };
+  kitExtraPhotos = [];
+  activeCropImgObj = null;
+  activeCropTarget = { type: 'cover', index: -1 };
+  livePreviewCycleIdx = 0;
   try {
     localStorage.removeItem(DRAFT_STORAGE_KEY);
   } catch {
@@ -1474,8 +2062,7 @@ function clearKitDraft(resetForm = false) {
     const form = document.getElementById('memberKitForm');
     form?.reset();
     applyKitMode('create', '', false);
-    const prev = document.getElementById('kitAvatarPreview');
-    if (prev) prev.style.display = 'none';
+    refreshPhotoWorkbenchUI();
     const statusEl = document.getElementById('kitDraftStatus');
     if (statusEl) statusEl.textContent = '✓ 已清空本地草稿';
   }
@@ -1495,12 +2082,16 @@ function exportOfflineEmergencyPackage() {
     showKitFeedback('请至少填写「中文姓名」和「英文名 / 拼音」后再导出应急档案包。', false);
     return;
   }
+  const keptRefs =
+    kitSubmissionMode === 'update'
+      ? kitExtraPhotos.filter((p) => p.kind === 'existing' && p.rawRef).map((p) => p.rawRef)
+      : undefined;
   const pkg = {
     schema: 'ai-physics-offline-submission/v1',
     exportedAt: new Date().toISOString(),
     profile: {
       ...(kitSubmissionMode === 'update' && selectedTargetMemberId
-        ? { targetMemberId: selectedTargetMemberId }
+        ? { targetMemberId: selectedTargetMemberId, keepExtraAvatars: keptRefs }
         : {}),
       name,
       nameEn,
@@ -1512,7 +2103,10 @@ function exportOfflineEmergencyPackage() {
       github: String(fd.get('github') || '').trim(),
       bodyRaw: String(fd.get('body') || '').trim(),
     },
-    avatarDataUri: draftAvatarDataUri || '',
+    avatarDataUri: kitCoverPhoto.croppedDataUri || '',
+    extraAvatarDataUris: kitExtraPhotos
+      .filter((p) => p.kind === 'new' && p.croppedDataUri)
+      .map((p) => p.croppedDataUri),
   };
   const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json;charset=utf-8' });
   const safeSlug =
@@ -1528,7 +2122,7 @@ function exportOfflineEmergencyPackage() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   showKitFeedback(
-    `✓ 已导出应急离线包「member-submission-${safeSlug}.aiphysics.json」（内含文字资料与头像），请直接发送给课题组管理员在后台一键导入！`,
+    `✓ 已导出应急离线包「member-submission-${safeSlug}.aiphysics.json」（内含文字资料、裁剪封面与生活照），请直接发送给课题组管理员在后台一键导入！`,
     true
   );
 }
@@ -1644,6 +2238,11 @@ async function syncApprovedMembersFromBackend(silentCheck = false) {
         ...m,
         avatarUrl: fixUrl(m.avatarUrl, staticRef?.avatarUrl),
         altAvatarUrl: fixUrl(m.altAvatarUrl, staticRef?.altAvatarUrl),
+        extraAvatarUrls: Array.isArray(m.extraAvatarUrls)
+          ? m.extraAvatarUrls
+              .map((u, idx) => fixUrl(u, staticRef?.extraAvatarUrls?.[idx]))
+              .filter(Boolean)
+          : [],
         portraitVariants: Array.isArray(m.portraitVariants)
           ? m.portraitVariants.map((v, i) => ({
               ...v,
@@ -1653,7 +2252,10 @@ async function syncApprovedMembersFromBackend(silentCheck = false) {
       };
     });
     labData = { ...labData, members: normalized };
-    renderApp(true);
+    const anyModalOpen = document.querySelector('.modal-mask.open');
+    if (!anyModalOpen) {
+      renderApp(true);
+    }
   } catch {
     // 后端未连接或维护时静默回退内置静态快照，保证门户 100% 正常浏览
   }
