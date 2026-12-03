@@ -8,8 +8,6 @@ avatar: "jiang-wen-editorial.jpg"
 portraits:
   - "学术画境|jiang-wen-editorial.jpg"
   - "大师棚拍|jiang-wen-studio.jpg"
-  - "徕卡银盐|jiang-wen-monochrom.jpg"
-  - "官方原照|jiang-wen-classic.jpg"
 research: "智能汽车电子与多模态感知 · 天线与射频技术 · 电磁辐射与散射理论 · 空间电磁测量与安全"
 motto: "以电磁与物理第一性原理夯实智能感知底座，推动原创理论在空天平台与智能汽车系统中落地生根。"
 email: "jiangwen@mail.xidian.edu.cn"
