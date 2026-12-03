@@ -421,8 +421,8 @@ function buildGalleryHtml() {
           copiList.length
             ? `
           <div class="tier-divider">
-            <span>FACULTY & CO-PRINCIPAL INVESTIGATORS</span>
-            <span>青年导师团队</span>
+            <span>POSTDOCTORAL FELLOWS & CO-ADVISORS</span>
+            <span>核心青年导师团队</span>
           </div>
           <div class="copi-row">
             ${copiList
@@ -436,7 +436,12 @@ function buildGalleryHtml() {
                   </h3>
                   <div class="copi-sheet-role">${escapeHtml(copi.title || '')}</div>
                   <p class="copi-sheet-topic">${escapeHtml(copi.research || '')}</p>
-                  <span class="copi-sheet-cta">阅读个人主页与招生方向 ↗</span>
+                  ${
+                    Array.isArray(copi.highlights) && copi.highlights.length
+                      ? `<ul class="copi-highlights">${copi.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
+                      : ''
+                  }
+                  <span class="copi-sheet-cta">查看完整成果与简介 ↗</span>
                 </div>
               </article>
             `
