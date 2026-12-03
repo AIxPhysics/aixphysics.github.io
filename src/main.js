@@ -7,6 +7,9 @@ let currentCaptchaId = '';
 let isSubmittingOnline = false;
 const activePortraitIndexMap = {};
 const toggledAltAvatarMap = {};
+const staticMembersById = Object.fromEntries(
+  (initialLabData.members || []).map((m) => [m.id, m])
+);
 
 function getApiBaseUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -504,7 +507,7 @@ function buildGalleryHtml() {
           </div>
 
           <button class="kit-trigger-btn" id="openMemberKitBtn" type="button">
-            ${getApiBaseUrl() ? '+ 成员在线提交个人档案' : '+ 成员自助提交 / 导出档案'}
+            + 成员在线提交个人档案
           </button>
         </div>
 
@@ -586,24 +589,20 @@ function buildGalleryHtml() {
       </aside>
     </div>
 
-    <!-- 成员在线安全提交 & 自助 Markdown 生成弹窗 -->
+    <!-- 成员在线安全提交弹窗（验证码 + 课题组口令校验直推后端待审队列） -->
     <div class="modal-mask" id="memberKitModal">
       <div class="paper-kit" role="dialog" aria-modal="true">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
-            <div class="swiss-index" style="margin-bottom:6px">MEMBER PROFILE SUBMISSION</div>
+            <div class="swiss-index" style="margin-bottom:6px">ONLINE MEMBER SUBMISSION</div>
             <h3 style="font-family:var(--font-serif);font-size:1.35rem">
-              ${getApiBaseUrl() ? '提交个人主页档案（管理员审核后上线）' : '成员个人主页建档与提交'}
+              在线提交个人主页档案（管理员审核后上线）
             </h3>
           </div>
           <button class="close-square" data-close-modal="memberKitModal" type="button">✕</button>
         </div>
         <p style="color:var(--ink-secondary);font-size:0.86rem;margin-top:8px">
-          ${
-            getApiBaseUrl()
-              ? '请填写个人学术信息并输入课题组群内提交口令与图形验证码。提交后将进入待审队列，经管理员审核编辑通过后自动在门户主页展示。'
-              : '填写个人学术信息并选择自选头像预览。连接后端服务后支持在线验证码提交审核，当前亦可直接一键导出标准 .md 档案文件。'
-          }
+          请填写个人学术信息，并输入课题组群内公布的<strong>提交口令</strong>与<strong>图形验证码</strong>。提交后数据将直接加密推送至服务器待审队列，经管理员审核编辑通过后自动在门户主页展示。
         </p>
 
         <form class="kit-grid" id="memberKitForm">
@@ -630,11 +629,11 @@ function buildGalleryHtml() {
             <input name="title" maxlength="80" placeholder="例如：2026 级硕士研究生" />
           </div>
           <div class="kit-item full">
-            <label>自选个人头像 (支持 JPG / PNG / WebP，建议 <= 5MB)</label>
+            <label>自选个人头像 (支持 JPG / PNG / WebP，<= 5MB)</label>
             <div style="display:flex;gap:12px;align-items:center">
-              <input name="avatar" id="kitAvatarName" placeholder="选择右侧本地图片自动载入..." style="flex:1" readonly />
+              <input name="avatar" id="kitAvatarName" placeholder="点击右侧按钮选择本地头像图片..." style="flex:1" readonly />
               <label style="padding:9px 14px;border:1px solid var(--ink-primary);cursor:pointer;font-size:0.82rem;white-space:nowrap">
-                选择头像图片
+                选择头像上传
                 <input type="file" name="avatarFile" id="kitAvatarFile" accept="image/jpeg,image/png,image/webp" style="display:none" />
               </label>
               <img id="kitAvatarPreview" alt="" style="width:44px;height:44px;object-fit:cover;display:none;border:1px solid var(--rule-line)" />
@@ -661,37 +660,26 @@ function buildGalleryHtml() {
             <textarea name="body" rows="5" maxlength="5000" placeholder="### 研究方向&#10;- 简述你的研究课题与代表成果...&#10;&#10;### 兴趣爱好&#10;- 平时喜欢运动、摄影或开源项目..."></textarea>
           </div>
 
-          ${
-            getApiBaseUrl()
-              ? `
-            <div class="security-box">
-              <div class="kit-item">
-                <label>课题组提交口令 (群内获取) *</label>
-                <input name="inviteCode" required placeholder="请输入课题组内部口令" autocomplete="off" />
-              </div>
-              <div class="kit-item">
-                <label>安全验证码 (点击图片可刷新) *</label>
-                <div class="captcha-row">
-                  <input name="captchaCode" id="kitCaptchaInput" required placeholder="输入验证码" autocomplete="off" style="flex:1" />
-                  <div class="captcha-img-box" id="kitCaptchaBox" title="点击刷新验证码">加载中...</div>
-                </div>
+          <div class="security-box">
+            <div class="kit-item">
+              <label>课题组提交口令 (群内获取) *</label>
+              <input name="inviteCode" required placeholder="请输入课题组内部口令" autocomplete="off" />
+            </div>
+            <div class="kit-item">
+              <label>图形验证码 (点击图片可刷新) *</label>
+              <div class="captcha-row">
+                <input name="captchaCode" id="kitCaptchaInput" required placeholder="输入右侧验证码结果" autocomplete="off" style="flex:1" />
+                <div class="captcha-img-box" id="kitCaptchaBox" title="点击刷新验证码">加载中...</div>
               </div>
             </div>
-          `
-              : ''
-          }
+          </div>
 
           <div class="kit-feedback" id="kitFeedbackBox"></div>
 
-          <div class="kit-item full" style="display:flex;flex-direction:column;gap:8px">
+          <div class="kit-item full">
             <button class="copy-mail-box" id="kitSubmitBtn" type="submit" style="justify-content:center;width:100%">
-              ${getApiBaseUrl() ? '加密上传并提交管理员审核' : '一键生成并下载 .md 档案文件'}
+              验证并推送至后端审核
             </button>
-            ${
-              getApiBaseUrl()
-                ? `<button class="kit-secondary-action" id="kitDownloadOfflineBtn" type="button">或仅在本地导出离线 .md 档案备份</button>`
-                : ''
-            }
           </div>
         </form>
       </div>
@@ -876,9 +864,7 @@ function bindEvents() {
 
   document.getElementById('openMemberKitBtn')?.addEventListener('click', () => {
     openModal('memberKitModal');
-    if (getApiBaseUrl()) {
-      loadCaptcha();
-    }
+    loadCaptcha();
   });
 
   document.getElementById('kitCaptchaBox')?.addEventListener('click', () => {
@@ -900,64 +886,19 @@ function bindEvents() {
     prev.style.display = 'block';
   });
 
-  const exportMarkdownFromForm = (formEl) => {
-    const fd = new FormData(formEl);
-    const name = String(fd.get('name') || '').trim();
-    const nameEn = String(fd.get('nameEn') || '').trim();
-    if (!name || !nameEn) {
-      showKitFeedback('请先填写中文姓名与英文名/拼音。', false);
-      return;
-    }
-    const slug =
-      nameEn
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '') || 'scholar-profile';
-
-    const md = [
-      '---',
-      'order: 30',
-      `name: "${name}"`,
-      `nameEn: "${nameEn}"`,
-      `role: "${fd.get('role') || 'master'}"`,
-      `title: "${fd.get('title') || ''}"`,
-      `avatar: "${fd.get('avatar') || ''}"`,
-      `research: "${fd.get('research') || ''}"`,
-      `motto: "${fd.get('motto') || ''}"`,
-      `email: "${fd.get('email') || ''}"`,
-      `github: "${fd.get('github') || ''}"`,
-      '---',
-      '',
-      String(fd.get('body') || '').trim() || `大家好，我是${name}，目前在课题组开展物理与智能交叉方向研究。`,
-      '',
-    ].join('\n');
-
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${slug}.md`;
-    a.click();
-    closeModal('memberKitModal');
-  };
-
-  document.getElementById('kitDownloadOfflineBtn')?.addEventListener('click', () => {
-    const form = document.getElementById('memberKitForm');
-    if (form) exportMarkdownFromForm(form);
-  });
-
   document.getElementById('memberKitForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const formEl = e.currentTarget;
     const apiBase = getApiBaseUrl();
 
     if (!apiBase) {
-      exportMarkdownFromForm(formEl);
+      showKitFeedback('未配置后端审核服务地址，请联系管理员。', false);
       return;
     }
 
     if (isSubmittingOnline) return;
     if (!currentCaptchaId) {
-      showKitFeedback('验证码尚未就绪，请点击验证码框刷新重试。', false);
+      showKitFeedback('正在获取安全验证码，请稍候重试...', false);
       await loadCaptcha();
       return;
     }
@@ -984,7 +925,7 @@ function bindEvents() {
 
     const submitBtn = document.getElementById('kitSubmitBtn');
     isSubmittingOnline = true;
-    if (submitBtn) submitBtn.textContent = '正在加密校验并上传...';
+    if (submitBtn) submitBtn.textContent = '正在校验验证码并加密推送...';
 
     try {
       const resp = await fetch(`${apiBase}/api/v1/submissions`, {
@@ -999,7 +940,7 @@ function bindEvents() {
         if (capInput) capInput.value = '';
       } else {
         showKitFeedback(
-          `✓ ${resJson.message || '提交成功！待管理员审核通过后将自动展示在门户主页。'}（回执编号：${resJson.submissionId || 'OK'}）`,
+          `✓ ${resJson.message || '提交成功！待管理员审核通过后将在门户展示。'}（回执单号：${resJson.submissionId || 'OK'}）`,
           true
         );
         formEl.reset();
@@ -1008,10 +949,10 @@ function bindEvents() {
         await loadCaptcha();
       }
     } catch {
-      showKitFeedback('无法连接审核服务器，请检查网络或点击下方导出离线 .md 文件提交。', false);
+      showKitFeedback('连接后端审核服务器失败，请检查网络连接后重试。', false);
     } finally {
       isSubmittingOnline = false;
-      if (submitBtn) submitBtn.textContent = '加密上传并提交管理员审核';
+      if (submitBtn) submitBtn.textContent = '验证并推送至后端审核';
     }
   });
 
@@ -1110,18 +1051,30 @@ async function syncApprovedMembersFromBackend() {
     const data = await resp.json();
     if (!Array.isArray(data.members) || data.members.length === 0) return;
     const normalized = data.members.map((m) => {
-      const fixUrl = (u) => {
+      const staticRef = staticMembersById[m.id];
+      const fixUrl = (u, staticUrl) => {
         if (!u) return '';
+        // 若该头像文件名与前端内置静态高清头像同名（未被后台替换为新上传 UUID），优先使用同源 GitHub Pages CDN 最新静态高清图
+        if (staticUrl) {
+          const baseName = u.split('?')[0].split('/').pop();
+          const staticBase = staticUrl.split('?')[0].split('/').pop();
+          if (baseName && baseName === staticBase) {
+            return staticUrl;
+          }
+        }
         if (/^(https?:|data:|blob:)/i.test(u)) return u;
         if (u.startsWith('/api/')) return `${apiBase}${u}`;
         return u;
       };
       return {
         ...m,
-        avatarUrl: fixUrl(m.avatarUrl),
-        altAvatarUrl: fixUrl(m.altAvatarUrl),
+        avatarUrl: fixUrl(m.avatarUrl, staticRef?.avatarUrl),
+        altAvatarUrl: fixUrl(m.altAvatarUrl, staticRef?.altAvatarUrl),
         portraitVariants: Array.isArray(m.portraitVariants)
-          ? m.portraitVariants.map((v) => ({ ...v, url: fixUrl(v.url) }))
+          ? m.portraitVariants.map((v, i) => ({
+              ...v,
+              url: fixUrl(v.url, staticRef?.portraitVariants?.[i]?.url),
+            }))
           : [],
       };
     });

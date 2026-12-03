@@ -34,7 +34,7 @@ def env(tmp_path):
 
 
 @contextmanager
-def client_for(env, ip="127.0.0.1", *, public=False, trusted=False):
+def client_for(env, ip="127.0.0.1", *, public=False):
     settings, clock = env
     app = create_app(settings, lambda: clock[0])
     listener = PublicListener(app, 8788) if public else app
