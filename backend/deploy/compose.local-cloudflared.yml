@@ -1,0 +1,7 @@
+services:
+  cloudflared:
+    image: ai-physics-portal-portal
+    entrypoint: ["/opt/cloudflared"]
+    user: "${PORTAL_UID:-10001}:${PORTAL_GID:-10001}"
+    volumes:
+      - ./cloudflared:/opt/cloudflared:ro

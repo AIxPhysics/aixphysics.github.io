@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!portal
+!portal/**
+portal/**/__pycache__
+!deploy
+!deploy/Dockerfile.portable
+!.incoming
+!.incoming/python311.tar.gz
+!.incoming/base-rootfs.tar
+!.incoming/ca-certificates.crt
+!.incoming/wheels
+!.incoming/wheels/*.whl

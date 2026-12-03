@@ -1,0 +1,207 @@
+import io
+import json
+import re
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from portal import sync
+from portal.db import SyncJob
+
+from portal.main import create_app
+
+from .conftest import ADMIN, PROFILE, challenge, login, submit
+
+
+def picture(fmt="JPEG", color="blue"):
+    stream = io.BytesIO()
+    image = Image.new("RGB", (1920, 1200), color)
+    exif = Image.Exif()
+    exif[315] = "not-for-publication"
+    image.save(stream, format=fmt, exif=exif)
+    return stream.getvalue()
+
+
+def assert_clean(payload, fmt):
+    with Image.open(io.BytesIO(payload)) as image:
+        image.load()
+        assert image.format == fmt and max(image.size) == 1024
+        assert not image.getexif()
+        assert b"not-for-publication" not in payload
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
+def test_uploaded_image_is_fully_reencoded(client, settings, fmt):
+    response = submit(client, file=("fake-extension.txt", picture(fmt) + b"trailing marker", "text/plain"))
+    assert response.status_code == 201, response.text
+    files = list((settings.storage / "pending").iterdir())
+    assert len(files) == 1 and re.fullmatch(r"[0-9a-f-]{36}\.(jpg|png|webp)", files[0].name)
+    data = files[0].read_bytes()
+    assert_clean(data, fmt)
+    assert b"trailing marker" not in data
+    assert client.get("/api/v1/files/public/" + files[0].name).status_code == 404
+
+
+@pytest.mark.parametrize("payload,status", [
+    (b"<svg xmlns='http://www.w3.org/2000/svg'/>", 422),
+    (b"\xff\xd8\xffinvalid-compressed-image", 422),
+    (b"\x89PNG\r\n\x1a\n" + b"x" * (5 * 1024 * 1024), 413),
+])
+def test_rejects_spoofed_truncated_and_oversized_images(client, settings, payload, status):
+    response = submit(client, file=("fake.jpg", payload, "image/jpeg"))
+    assert response.status_code == status, response.text
+    assert response.json()["code"] == "VALIDATION_ERROR"
+    assert list((settings.storage / "pending").iterdir()) == []
+
+
+def test_pending_edit_replace_approve_and_publish(client, settings):
+    submitted = submit(client, {"bodyRaw": "<script>alert(1)</script>\n\n[不安全](javascript:alert(1))"},
+                       ("orig.jpg", picture(), "image/jpeg"))
+    assert submitted.status_code == 201, submitted.text
+    identifier = submitted.json()["submissionId"]
+    route = ADMIN + "/submissions/" + identifier
+    assert client.get(route + "/avatar").status_code == 401
+    before = client.get("/api/v1/public/members")
+    assert before.json()["members"] == []
+    assert login(client).status_code == 200
+    pending = client.get(ADMIN + "/submissions").json()["submissions"]
+    assert pending[0]["avatarUrl"] == route + "/avatar"
+    assert_clean(client.get(route + "/avatar").content, "JPEG")
+    assert client.put(route, json={"name": "编辑后的成员", "order": 10, "role": "copi"}).status_code == 200
+    replacement = client.post(route + "/avatar", files={"avatarFile": ("new.png", picture("PNG"), "image/png")})
+    assert replacement.status_code == 200, replacement.text
+    assert len(list((settings.storage / "pending").iterdir())) == 1
+    approval = client.post(route + "/approve")
+    assert approval.status_code == 200, approval.text
+    assert client.post(route + "/approve").json() == approval.json()
+    assert client.post(route + "/reject").status_code == 409
+    assert list((settings.storage / "pending").iterdir()) == []
+    assert client.get(route + "/avatar").status_code == 404
+    after = client.get("/api/v1/public/members", headers={"If-None-Match": before.headers["etag"]})
+    assert after.status_code == 200
+    assert after.json()["updatedAt"] > before.json()["updatedAt"]
+    [member] = after.json()["members"]
+    assert member["id"] == approval.json()["memberId"]
+    assert member["name"] == "编辑后的成员" and member["order"] == 10 and member["role"] == "copi"
+    assert "&lt;script&gt;" in member["bodyHtml"] and 'href="javascript:' not in member["bodyHtml"]
+    assert member["avatarUrl"].startswith("https://public.example/api/v1/files/public/")
+    assert_clean(client.get(member["avatarUrl"].removeprefix("https://public.example")).content, "PNG")
+    [done] = client.get(ADMIN + "/submissions?status=approved").json()["submissions"]
+    assert done["memberId"] == member["id"] and done["reviewedAt"]
+
+
+def test_reject_cleans_pending_file(client, settings):
+    identifier = submit(client, file=("one.jpg", picture(), "image/jpeg")).json()["submissionId"]
+    assert login(client).status_code == 200
+    route = ADMIN + "/submissions/" + identifier
+    assert client.post(route + "/reject").json()["status"] == "rejected"
+    assert client.post(route + "/reject").json()["status"] == "rejected"
+    assert client.post(route + "/approve").status_code == 409
+    assert list((settings.storage / "pending").iterdir()) == []
+    assert client.get("/api/v1/public/members").json()["members"] == []
+    assert client.get(ADMIN + "/submissions?status=all").json()["submissions"][0]["status"] == "rejected"
+
+
+def test_member_crud_update_submission_sort_and_switch(client):
+    assert login(client).status_code == 200
+    members = ADMIN + "/members"
+    for identifier, order in [("zulu", 1), ("alpha", 1), ("first", 0)]:
+        assert client.post(members, json={**PROFILE, "id": identifier, "order": order}).status_code == 201
+    target = submit(client, {"targetMemberId": "zulu", "name": "更新"})
+    assert target.status_code == 201, target.text
+    assert submit(client, {"role": "pi"}).status_code == 422
+    assert submit(client, {"targetMemberId": "missing"}).status_code == 404
+    result = client.post(ADMIN + "/submissions/" + target.json()["submissionId"] + "/approve")
+    assert result.json()["memberId"] == "zulu"
+    current = [member["id"] for member in client.get("/api/v1/public/members").json()["members"]]
+    assert current == ["first", "alpha", "zulu"]
+    assert client.put(members + "/zulu", json={"isActive": False}).status_code == 200
+    assert [member["id"] for member in client.get("/api/v1/public/members").json()["members"]] == ["first", "alpha"]
+    assert client.put(members + "/zulu", json={"isActive": True, "order": -1}).status_code == 200
+    assert client.get("/api/v1/public/members").json()["members"][0]["name"] == "更新"
+    assert client.delete(members + "/zulu").status_code == 204
+    assert len(client.get(members).json()["members"]) == 2
+
+
+def test_settings_update_password_revokes_sessions_and_invite_rotates(client):
+    assert login(client).status_code == 200
+    assert client.put(ADMIN + "/settings/invite-code", json={"inviteCode": "rotated-invite"}).status_code == 200
+    assert submit(client).json()["code"] == "INVALID_INVITE_CODE"
+    assert submit(client, {"inviteCode": "rotated-invite"}).status_code == 201
+    stale = client.cookies.get("portal_session")
+    assert client.put(ADMIN + "/settings/password", json={
+        "currentPassword": "wrong", "newPassword": "brand-new-password"}).status_code == 401
+    assert client.put(ADMIN + "/settings/password", json={
+        "currentPassword": "test-password-2026", "newPassword": "brand-new-password"}).status_code == 200
+    assert client.get(ADMIN + "/settings", headers={"Authorization": "Bearer " + stale}).status_code == 401
+    assert login(client).status_code == 401
+    assert login(client, "brand-new-password").status_code == 200
+
+
+def test_admin_multipart_avatar_and_deactivation(client):
+    assert login(client).status_code == 200
+    created = client.post(ADMIN + "/members", files={
+        "profile": (None, json.dumps({**PROFILE, "id": "portrait"})),
+        "avatarFile": ("portrait.jpg", picture(), "image/jpeg"),
+    })
+    assert created.status_code == 201, created.text
+    filename = created.json()["avatar"]
+    assert client.get("/api/v1/files/public/" + filename).status_code == 200
+    assert client.put(ADMIN + "/members/portrait", json={"isActive": False}).status_code == 200
+    assert client.get("/api/v1/files/public/" + filename).status_code == 404
+    assert client.get(ADMIN + "/media/" + filename).status_code == 200
+
+
+def test_optional_github_archive_uses_one_commit(client, app, settings, now, monkeypatch):
+    agreed = replace(settings, github_pat="test-only")
+    app.state.settings = agreed
+    identifier = submit(client, file=("avatar.jpg", picture(), "image/jpeg")).json()["submissionId"]
+    assert login(client).status_code == 200
+    approval = client.post(ADMIN + "/submissions/" + identifier + "/approve")
+    assert approval.status_code == 200
+    member_id = approval.json()["memberId"]
+    calls = []
+    replies = iter([{"object": {"sha": "head"}}, {"tree": {"sha": "base-tree"}},
+                    {"sha": "image"}, {"sha": "new-tree"}, {"sha": "new-commit"}, {}])
+
+    def github(_settings, method, path, data=None):
+        calls.append((method, path, data))
+        return next(replies)
+
+    monkeypatch.setattr(sync, "github", github)
+    sync.run_one(app.state.engine, agreed, lambda: now[0])
+    assert [path for _, path, _ in calls] == [
+        "ref/heads/main", "commits/head", "blobs", "trees", "commits", "refs/heads/main"]
+    assert [entry["path"] for entry in calls[3][2]["tree"]][0] == f"01-content/members/{member_id}.md"
+    assert calls[3][2]["tree"][1]["path"].startswith("01-content/members/avatars/")
+    assert calls[-1][2] == {"sha": "new-commit", "force": False}
+    with Session(app.state.engine) as db:
+        assert db.scalar(select(SyncJob)).committed
+
+
+def test_seed_import_original_data_and_wal(settings):
+    seed = Path(__file__).resolve().parents[2] / "01-content" / "members"
+    originals = {file: file.read_bytes() for file in seed.rglob("*") if file.is_file()}
+    app = create_app(replace(settings, seed=seed))
+    with TestClient(app, client=("127.0.0.1", 45000)) as client:
+        members = client.get("/api/v1/public/members").json()["members"]
+        assert len(members) == 10
+        pi, yang, ge = members[:3]
+        assert [row["name"] for row in (pi, yang, ge)] == ["姜文", "杨泽芊", "葛江诚"]
+        assert len(pi["portraitVariants"]) == 2
+        assert yang["altAvatarUrl"].endswith("yang-zeqian-candid.jpg")
+        for row in (pi, yang, ge):
+            avatar = row["avatarUrl"].removeprefix("https://public.example")
+            assert client.get(avatar).status_code == 200
+        assert login(client).status_code == 200
+        assert client.delete(ADMIN + "/members/" + pi["id"]).status_code == 204
+        with app.state.engine.connect() as connection:
+            assert connection.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+    with TestClient(app, client=("127.0.0.1", 45000)) as client:
+        assert len(client.get("/api/v1/public/members").json()["members"]) == 9
+    assert all(path.read_bytes() == data for path, data in originals.items())

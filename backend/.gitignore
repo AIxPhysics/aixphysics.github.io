@@ -1,0 +1,10 @@
+.venv/
+.env
+data/
+storage/
+seed-members/
+.deploy/
+.deploy-cache/
+__pycache__/
+.pytest_cache/
+.deploy-cache/

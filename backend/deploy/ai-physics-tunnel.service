@@ -1,0 +1,17 @@
+[Unit]
+Description=AI Physics Portal HTTPS connector
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ai-physics-portal
+EnvironmentFile=-%h/ai-physics-portal/.tunnel.env
+ExecStart=/bin/sh %h/ai-physics-portal/deploy/run-tunnel.sh
+Restart=always
+RestartSec=5s
+MemoryMax=128M
+CPUQuota=25%
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

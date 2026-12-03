@@ -1,0 +1,73 @@
+name: ai-physics-portal
+services:
+  portal:
+    image: ai-physics-portal-portable:local
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.portable
+      network: none
+    user: "${PORTAL_UID:-10001}:${PORTAL_GID:-10001}"
+    env_file: .env
+    environment:
+      STORAGE_DIR: /app/storage
+      SEED_MEMBERS_DIR: /app/seed-members
+      DATABASE_URL: sqlite:////app/storage/portal.db
+    ports:
+      - "${ADMIN_BIND_IP:?set ADMIN_BIND_IP}:8787:8787"
+    volumes:
+      - ./data:/app/storage
+      - ./seed-members:/app/seed-members:ro
+    mem_limit: 256m
+    cpus: 0.50
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "python3.11", "-c", "import urllib.request; urllib.request.urlopen('http://172.31.91.2:8787/api/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 4
+    networks:
+      management:
+        ipv4_address: 172.31.91.2
+        gw_priority: 1
+      edge:
+        ipv4_address: 172.31.92.2
+  cloudflared:
+    image: ai-physics-portal-portable:local
+    profiles: [public]
+    depends_on:
+      portal:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/app/run-tunnel.sh"]
+    working_dir: /app
+    environment:
+      TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}"
+      PORTAL_PUBLIC_UPSTREAM: http://172.31.92.2:8788
+      GOMEMLIMIT: 48MiB
+    user: "${PORTAL_UID:-10001}:${PORTAL_GID:-10001}"
+    volumes:
+      - ./deploy/run-tunnel.sh:/app/run-tunnel.sh:ro
+      - ./cloudflared:/app/cloudflared:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+    cpus: 0.25
+    restart: unless-stopped
+    networks:
+      edge:
+        ipv4_address: 172.31.92.3
+networks:
+  management:
+    ipam:
+      config:
+        - subnet: 172.31.91.0/28
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.92.0/28

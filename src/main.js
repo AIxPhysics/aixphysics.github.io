@@ -3,8 +3,19 @@ import initialLabData from 'virtual:lab-content';
 let labData = initialLabData;
 let activeMemberFilter = 'all';
 let isVideoPaused = false;
+let currentCaptchaId = '';
+let isSubmittingOnline = false;
 const activePortraitIndexMap = {};
 const toggledAltAvatarMap = {};
+
+function getApiBaseUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const fromQuery = params.get('api');
+  if (fromQuery) return fromQuery.replace(/\/+$/, '');
+  if (window.__LAB_API_BASE__) return String(window.__LAB_API_BASE__).replace(/\/+$/, '');
+  const fromSite = labData?.site?.apiBaseUrl;
+  return fromSite ? String(fromSite).trim().replace(/\/+$/, '') : '';
+}
 
 const ROLE_LABELS = {
   pi: '课题组负责人 · PI',
@@ -493,7 +504,7 @@ function buildGalleryHtml() {
           </div>
 
           <button class="kit-trigger-btn" id="openMemberKitBtn" type="button">
-            + 成员自助导出个人档案 (.md)
+            ${getApiBaseUrl() ? '+ 成员在线提交个人档案' : '+ 成员自助提交 / 导出档案'}
           </button>
         </div>
 
@@ -575,79 +586,112 @@ function buildGalleryHtml() {
       </aside>
     </div>
 
-    <!-- 成员自助 Markdown 生成器 -->
+    <!-- 成员在线安全提交 & 自助 Markdown 生成弹窗 -->
     <div class="modal-mask" id="memberKitModal">
       <div class="paper-kit" role="dialog" aria-modal="true">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
-            <div class="swiss-index" style="margin-bottom:6px">SELF-SERVICE PROFILE GENERATOR</div>
-            <h3 style="font-family:var(--font-serif);font-size:1.35rem">导出个人 Markdown 档案 (.md)</h3>
+            <div class="swiss-index" style="margin-bottom:6px">MEMBER PROFILE SUBMISSION</div>
+            <h3 style="font-family:var(--font-serif);font-size:1.35rem">
+              ${getApiBaseUrl() ? '提交个人主页档案（管理员审核后上线）' : '成员个人主页建档与提交'}
+            </h3>
           </div>
           <button class="close-square" data-close-modal="memberKitModal" type="button">✕</button>
         </div>
         <p style="color:var(--ink-secondary);font-size:0.86rem;margin-top:8px">
-          导出后提交至仓库目录 <code>01-content/members/</code>，自选头像上传至 <code>01-content/members/avatars/</code>，网站即会自动构建更新。
+          ${
+            getApiBaseUrl()
+              ? '请填写个人学术信息并输入课题组群内提交口令与图形验证码。提交后将进入待审队列，经管理员审核编辑通过后自动在门户主页展示。'
+              : '填写个人学术信息并选择自选头像预览。连接后端服务后支持在线验证码提交审核，当前亦可直接一键导出标准 .md 档案文件。'
+          }
         </p>
 
         <form class="kit-grid" id="memberKitForm">
           <div class="kit-item">
             <label>中文姓名 *</label>
-            <input name="name" required placeholder="例如：李知行" />
+            <input name="name" required maxlength="40" placeholder="例如：李知行" />
           </div>
           <div class="kit-item">
             <label>英文名 / 拼音 *</label>
-            <input name="nameEn" required placeholder="例如：Zhixing Li" />
+            <input name="nameEn" required maxlength="60" placeholder="例如：Zhixing Li" />
           </div>
           <div class="kit-item">
-            <label>角色分组</label>
+            <label>角色分组 *</label>
             <select name="role">
               <option value="phd">博士研究生 (phd)</option>
               <option value="master" selected>硕士研究生 (master)</option>
               <option value="postdoc">博士后研究员 (postdoc)</option>
-              <option value="copi">青年导师 (copi)</option>
               <option value="undergrad">本科科研实习 (undergrad)</option>
               <option value="alumni">毕业校友 (alumni)</option>
             </select>
           </div>
           <div class="kit-item">
-            <label>年级 / 职称</label>
-            <input name="title" placeholder="例如：2026 级硕士研究生" />
+            <label>年级 / 职称头衔</label>
+            <input name="title" maxlength="80" placeholder="例如：2026 级硕士研究生" />
           </div>
           <div class="kit-item full">
-            <label>自选头像文件名 (可选择本地图片预览)</label>
+            <label>自选个人头像 (支持 JPG / PNG / WebP，建议 <= 5MB)</label>
             <div style="display:flex;gap:12px;align-items:center">
-              <input name="avatar" id="kitAvatarName" placeholder="例如：li-zhixing.jpg" style="flex:1" />
+              <input name="avatar" id="kitAvatarName" placeholder="选择右侧本地图片自动载入..." style="flex:1" readonly />
               <label style="padding:9px 14px;border:1px solid var(--ink-primary);cursor:pointer;font-size:0.82rem;white-space:nowrap">
-                本地选图预览
-                <input type="file" id="kitAvatarFile" accept="image/*" style="display:none" />
+                选择头像图片
+                <input type="file" name="avatarFile" id="kitAvatarFile" accept="image/jpeg,image/png,image/webp" style="display:none" />
               </label>
-              <img id="kitAvatarPreview" alt="" style="width:42px;height:42px;object-fit:cover;display:none;border:1px solid var(--rule-line)" />
+              <img id="kitAvatarPreview" alt="" style="width:44px;height:44px;object-fit:cover;display:none;border:1px solid var(--rule-line)" />
             </div>
           </div>
           <div class="kit-item full">
             <label>研究课题关键词</label>
-            <input name="research" placeholder="例如：UAV与智能车联合感知 · 跨视角三维重建" />
+            <input name="research" maxlength="160" placeholder="例如：车载多模态感知 · 空地异构协同 · 具身智能" />
           </div>
           <div class="kit-item full">
             <label>学术信念 / 一句话签名</label>
-            <input name="motto" placeholder="例如：以物理先验照亮未知视界。" />
+            <input name="motto" maxlength="200" placeholder="例如：以物理先验照亮未知视界。" />
           </div>
           <div class="kit-item">
             <label>电子邮箱</label>
-            <input name="email" placeholder="yourname@univ.edu.cn" />
+            <input name="email" type="email" maxlength="100" placeholder="yourname@stu.xidian.edu.cn" />
           </div>
           <div class="kit-item">
-            <label>GitHub / 主页链接</label>
-            <input name="github" placeholder="https://github.com/..." />
+            <label>GitHub / 个人主页链接</label>
+            <input name="github" type="url" placeholder="https://github.com/..." />
           </div>
           <div class="kit-item full">
-            <label>个人主页正文 (Markdown 格式)</label>
-            <textarea name="body" rows="5" placeholder="### 研究方向&#10;- 简述你的研究课题..."></textarea>
+            <label>个人主页正文 (支持 Markdown 标题、列表、加粗与链接)</label>
+            <textarea name="body" rows="5" maxlength="5000" placeholder="### 研究方向&#10;- 简述你的研究课题与代表成果...&#10;&#10;### 兴趣爱好&#10;- 平时喜欢运动、摄影或开源项目..."></textarea>
           </div>
-          <div class="kit-item full">
-            <button class="copy-mail-box" type="submit" style="justify-content:center;width:100%">
-              一键生成并下载 .md 档案文件
+
+          ${
+            getApiBaseUrl()
+              ? `
+            <div class="security-box">
+              <div class="kit-item">
+                <label>课题组提交口令 (群内获取) *</label>
+                <input name="inviteCode" required placeholder="请输入课题组内部口令" autocomplete="off" />
+              </div>
+              <div class="kit-item">
+                <label>安全验证码 (点击图片可刷新) *</label>
+                <div class="captcha-row">
+                  <input name="captchaCode" id="kitCaptchaInput" required placeholder="输入验证码" autocomplete="off" style="flex:1" />
+                  <div class="captcha-img-box" id="kitCaptchaBox" title="点击刷新验证码">加载中...</div>
+                </div>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          <div class="kit-feedback" id="kitFeedbackBox"></div>
+
+          <div class="kit-item full" style="display:flex;flex-direction:column;gap:8px">
+            <button class="copy-mail-box" id="kitSubmitBtn" type="submit" style="justify-content:center;width:100%">
+              ${getApiBaseUrl() ? '加密上传并提交管理员审核' : '一键生成并下载 .md 档案文件'}
             </button>
+            ${
+              getApiBaseUrl()
+                ? `<button class="kit-secondary-action" id="kitDownloadOfflineBtn" type="button">或仅在本地导出离线 .md 档案备份</button>`
+                : ''
+            }
           </div>
         </form>
       </div>
@@ -830,23 +874,40 @@ function bindEvents() {
     }
   });
 
-  document.getElementById('openMemberKitBtn')?.addEventListener('click', () => openModal('memberKitModal'));
+  document.getElementById('openMemberKitBtn')?.addEventListener('click', () => {
+    openModal('memberKitModal');
+    if (getApiBaseUrl()) {
+      loadCaptcha();
+    }
+  });
+
+  document.getElementById('kitCaptchaBox')?.addEventListener('click', () => {
+    loadCaptcha();
+  });
 
   const avatarInput = document.getElementById('kitAvatarFile');
   avatarInput?.addEventListener('change', () => {
     const file = avatarInput.files?.[0];
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showKitFeedback('头像图片体积不能超过 5 MB，请压缩后重试。', false);
+      avatarInput.value = '';
+      return;
+    }
     document.getElementById('kitAvatarName').value = file.name;
     const prev = document.getElementById('kitAvatarPreview');
     prev.src = URL.createObjectURL(file);
     prev.style.display = 'block';
   });
 
-  document.getElementById('memberKitForm')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+  const exportMarkdownFromForm = (formEl) => {
+    const fd = new FormData(formEl);
     const name = String(fd.get('name') || '').trim();
     const nameEn = String(fd.get('nameEn') || '').trim();
+    if (!name || !nameEn) {
+      showKitFeedback('请先填写中文姓名与英文名/拼音。', false);
+      return;
+    }
     const slug =
       nameEn
         .toLowerCase()
@@ -877,6 +938,81 @@ function bindEvents() {
     a.download = `${slug}.md`;
     a.click();
     closeModal('memberKitModal');
+  };
+
+  document.getElementById('kitDownloadOfflineBtn')?.addEventListener('click', () => {
+    const form = document.getElementById('memberKitForm');
+    if (form) exportMarkdownFromForm(form);
+  });
+
+  document.getElementById('memberKitForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const formEl = e.currentTarget;
+    const apiBase = getApiBaseUrl();
+
+    if (!apiBase) {
+      exportMarkdownFromForm(formEl);
+      return;
+    }
+
+    if (isSubmittingOnline) return;
+    if (!currentCaptchaId) {
+      showKitFeedback('验证码尚未就绪，请点击验证码框刷新重试。', false);
+      await loadCaptcha();
+      return;
+    }
+
+    const fd = new FormData(formEl);
+    const payload = new FormData();
+    payload.append('captchaId', currentCaptchaId);
+    payload.append('captchaCode', String(fd.get('captchaCode') || '').trim());
+    payload.append('inviteCode', String(fd.get('inviteCode') || '').trim());
+    payload.append('name', String(fd.get('name') || '').trim());
+    payload.append('nameEn', String(fd.get('nameEn') || '').trim());
+    payload.append('role', String(fd.get('role') || 'master'));
+    payload.append('title', String(fd.get('title') || '').trim());
+    payload.append('research', String(fd.get('research') || '').trim());
+    payload.append('motto', String(fd.get('motto') || '').trim());
+    payload.append('email', String(fd.get('email') || '').trim());
+    payload.append('github', String(fd.get('github') || '').trim());
+    payload.append('bodyRaw', String(fd.get('body') || '').trim());
+
+    const avatarFile = document.getElementById('kitAvatarFile')?.files?.[0];
+    if (avatarFile && avatarFile.size > 0) {
+      payload.append('avatarFile', avatarFile);
+    }
+
+    const submitBtn = document.getElementById('kitSubmitBtn');
+    isSubmittingOnline = true;
+    if (submitBtn) submitBtn.textContent = '正在加密校验并上传...';
+
+    try {
+      const resp = await fetch(`${apiBase}/api/v1/submissions`, {
+        method: 'POST',
+        body: payload,
+      });
+      const resJson = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        showKitFeedback(resJson.detail || `提交未通过校验 (HTTP ${resp.status})，请重试。`, false);
+        await loadCaptcha();
+        const capInput = document.getElementById('kitCaptchaInput');
+        if (capInput) capInput.value = '';
+      } else {
+        showKitFeedback(
+          `✓ ${resJson.message || '提交成功！待管理员审核通过后将自动展示在门户主页。'}（回执编号：${resJson.submissionId || 'OK'}）`,
+          true
+        );
+        formEl.reset();
+        const prev = document.getElementById('kitAvatarPreview');
+        if (prev) prev.style.display = 'none';
+        await loadCaptcha();
+      }
+    } catch {
+      showKitFeedback('无法连接审核服务器，请检查网络或点击下方导出离线 .md 文件提交。', false);
+    } finally {
+      isSubmittingOnline = false;
+      if (submitBtn) submitBtn.textContent = '加密上传并提交管理员审核';
+    }
   });
 
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
@@ -933,7 +1069,72 @@ function renderApp(keepScroll = false) {
   bindEvents();
 }
 
+function showKitFeedback(msg, isSuccess = false) {
+  const box = document.getElementById('kitFeedbackBox');
+  if (!box) return;
+  box.textContent = msg;
+  box.style.display = 'block';
+  box.classList.toggle('success', isSuccess);
+}
+
+async function loadCaptcha() {
+  const apiBase = getApiBaseUrl();
+  const box = document.getElementById('kitCaptchaBox');
+  if (!apiBase || !box) return;
+  box.textContent = '刷新中...';
+  try {
+    const resp = await fetch(`${apiBase}/api/v1/captcha`, { cache: 'no-store' });
+    if (!resp.ok) throw new Error('captcha failed');
+    const data = await resp.json();
+    currentCaptchaId = data.captchaId || '';
+    if (data.svgDataUri) {
+      box.innerHTML = `<img src="${escapeHtml(data.svgDataUri)}" alt="验证码" />`;
+    } else {
+      box.textContent = '点击重试';
+    }
+  } catch {
+    currentCaptchaId = '';
+    box.textContent = '离线 / 点击重试';
+  }
+}
+
+async function syncApprovedMembersFromBackend() {
+  const apiBase = getApiBaseUrl();
+  if (!apiBase) return;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4500);
+  try {
+    const resp = await fetch(`${apiBase}/api/v1/public/members`, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (!Array.isArray(data.members) || data.members.length === 0) return;
+    const normalized = data.members.map((m) => {
+      const fixUrl = (u) => {
+        if (!u) return '';
+        if (/^(https?:|data:|blob:)/i.test(u)) return u;
+        if (u.startsWith('/api/')) return `${apiBase}${u}`;
+        return u;
+      };
+      return {
+        ...m,
+        avatarUrl: fixUrl(m.avatarUrl),
+        altAvatarUrl: fixUrl(m.altAvatarUrl),
+        portraitVariants: Array.isArray(m.portraitVariants)
+          ? m.portraitVariants.map((v) => ({ ...v, url: fixUrl(v.url) }))
+          : [],
+      };
+    });
+    labData = { ...labData, members: normalized };
+    renderApp(true);
+  } catch {
+    clearTimeout(timer);
+    // 后端未连接或维护时静默回退内置静态快照，保证门户 100% 正常浏览
+  }
+}
+
 renderApp(false);
+syncApprovedMembersFromBackend();
 
 if (import.meta.hot) {
   import.meta.hot.on('lab-content-update', (freshData) => {

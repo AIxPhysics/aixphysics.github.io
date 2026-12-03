@@ -1,0 +1,11 @@
+.venv
+.env
+data
+storage
+.deploy
+.deploy-cache
+pytest*
+tests
+**/__pycache__
+.git
+.deploy-cache/

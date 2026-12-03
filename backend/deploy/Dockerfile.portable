@@ -1,0 +1,13 @@
+FROM scratch
+ADD .incoming/base-rootfs.tar /
+ENV PATH=/opt/python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+WORKDIR /app
+ADD .incoming/python311.tar.gz /opt/
+COPY .incoming/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY requirements.txt ./
+RUN --mount=type=bind,source=.incoming/wheels,target=/wheelhouse,readonly \
+    python3.11 -m pip install --no-cache-dir --no-index --find-links=/wheelhouse -r requirements.txt
+COPY portal ./portal
+USER 10001:10001
+EXPOSE 8787
+CMD ["python3.11", "-m", "portal.dual_plane", "--admin-host", "172.31.91.2", "--public-host", "172.31.92.2", "--trusted-public-peer", "172.31.92.3"]

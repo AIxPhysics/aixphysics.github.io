@@ -2,6 +2,7 @@
   "brand": "AI × PHYSICS",
   "labName": "西安电子科技大学 · 物理智能与智能汽车电子团队",
   "labSubtitle": "Xidian University · AI + Physics Research Initiative",
+  "apiBaseUrl": "",
   "hero": {
     "eyebrow": "AI + PHYSICS RESEARCH INITIATIVE",
     "titleLine1": "以物理第一性原理",

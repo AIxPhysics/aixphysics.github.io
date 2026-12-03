@@ -7,6 +7,7 @@ Thumbs.db
 
 # Backend runtime, secrets & local database storage
 backend/.env
+backend/.deploy/
 backend/.venv/
 backend/venv/
 backend/__pycache__/
