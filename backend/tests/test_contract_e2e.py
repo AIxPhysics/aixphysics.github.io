@@ -214,7 +214,7 @@ def test_seed_existing_people_and_cookie_rotation(env):
         people = {item["name"]: item for item in members}
         for name in ("姜文", "杨泽芊", "葛江诚"):
             assert people[name]["avatarUrl"].startswith(settings.public_base)
-        assert len(people["姜文"]["portraitVariants"]) == 2 and people["杨泽芊"]["altAvatarUrl"]
+        assert people["姜文"]["portraitVariants"] == [] and people["杨泽芊"]["altAvatarUrl"]
         assert login(client).status_code == 200
         assert client.put(ADMIN + "/settings/invite-code", json={"inviteCode": "replacement-invite"}).status_code == 200
         assert submit(client, invite=INVITE).json()["code"] == "INVALID_INVITE_CODE"

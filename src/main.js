@@ -11,6 +11,8 @@ let draftAvatarDataUri = '';
 let draftAvatarFileName = '';
 let draftRestoredAvatarFile = null;
 let draftSaveTimer = 0;
+let kitSubmissionMode = 'create';
+let selectedTargetMemberId = '';
 
 const DRAFT_STORAGE_KEY = 'ai_physics_submission_draft_v1';
 const RUNTIME_API_KEY = 'ai_physics_runtime_api_base';
@@ -597,7 +599,7 @@ function buildGalleryHtml() {
           </div>
 
           <button class="kit-trigger-btn" id="openMemberKitBtn" type="button">
-            + 成员在线提交个人档案
+            + 成员提交 / 修改个人档案
           </button>
         </div>
 
@@ -684,18 +686,43 @@ function buildGalleryHtml() {
       <div class="paper-kit" role="dialog" aria-modal="true">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
-            <div class="swiss-index" style="margin-bottom:6px">ONLINE MEMBER SUBMISSION</div>
+            <div class="swiss-index" style="margin-bottom:6px">ONLINE MEMBER SUBMISSION &amp; UPDATE</div>
             <h3 style="font-family:var(--font-serif);font-size:1.35rem">
-              在线提交个人主页档案（管理员审核后上线）
+              在线提交或修改个人主页档案（管理员审核后上线）
             </h3>
           </div>
           <button class="close-square" data-close-modal="memberKitModal" type="button">✕</button>
         </div>
         <p style="color:var(--ink-secondary);font-size:0.86rem;margin-top:8px">
-          请填写个人学术信息，并输入课题组群内公布的<strong>提交口令</strong>与<strong>图形验证码</strong>。提交后数据将直接加密推送至服务器待审队列，经管理员审核编辑通过后自动在门户主页展示。
+          新成员可直接填写提交；<strong>已上线的同学请切换至「在已有档案基础上修改」并选择自己的姓名</strong>，系统将自动回填您当前的全部内容，修改局部后输入课题组口令与验证码即可推送更新。
         </p>
 
         <form class="kit-grid" id="memberKitForm">
+          <div class="kit-mode-bar" role="tablist" aria-label="选择提交模式">
+            <button type="button" class="kit-mode-btn active" id="kitModeCreateBtn" data-kit-mode="create">
+              ✦ 新成员首次提交
+            </button>
+            <button type="button" class="kit-mode-btn" id="kitModeUpdateBtn" data-kit-mode="update">
+              ✎ 在已有档案基础上修改
+            </button>
+          </div>
+
+          <div class="kit-target-picker" id="kitTargetPicker">
+            <label for="kitTargetMemberSelect">选择您的姓名以自动回填现有档案 *</label>
+            <select id="kitTargetMemberSelect">
+              <option value="">— 请选择您要修改的个人档案 —</option>
+              ${regularMembers
+                .map(
+                  (m) =>
+                    `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.nameEn || '')}) · ${escapeHtml(m.title || ROLE_LABELS[m.role] || '')}</option>`
+                )
+                .join('')}
+            </select>
+            <span class="kit-target-hint">
+              选中后将自动带出您现有的全部文字与当前头像；只需改动需要更新的段落即可（不重新选图则默认保留原头像）。
+            </span>
+          </div>
+
           <div class="kit-draft-bar" id="kitDraftBar">
             <span id="kitDraftStatus">✓ 本机草稿实时防丢保护已开启（断网或关闭页面不会丢失已填内容）</span>
             <button type="button" class="kit-secondary-action" id="kitClearDraftBtn">清空草稿</button>
@@ -835,10 +862,24 @@ function showMemberDrawer(memberId) {
     <div class="paper-markdown">
       ${member.bodyHtml || '<p>暂未添加详细个人介绍。</p>'}
     </div>
-    <div style="margin-top:28px;padding-top:14px;border-top:1px solid var(--rule-line);font-family:var(--font-mono);font-size:0.7rem;color:var(--ink-muted)">
-      FILE // 01-content/members/${escapeHtml(member.fileName)}
+    <div class="drawer-foot-bar">
+      <div style="font-family:var(--font-mono);font-size:0.7rem;color:var(--ink-muted)">
+        FILE // 01-content/members/${escapeHtml(member.fileName || `${member.id}.md`)}
+      </div>
+      ${
+        member.role !== 'pi' && member.role !== 'copi'
+          ? `<button type="button" class="drawer-edit-btn" id="drawerEditMemberBtn" data-edit-id="${escapeHtml(member.id)}">✎ 在此基础上修改我的档案</button>`
+          : ''
+      }
     </div>
   `;
+  document.getElementById('drawerEditMemberBtn')?.addEventListener('click', () => {
+    closeModal('memberDrawerModal');
+    openModal('memberKitModal');
+    applyKitMode('update', member.id, true);
+    saveKitDraftNow();
+    loadCaptcha();
+  });
   openModal('memberDrawerModal');
 }
 
@@ -977,6 +1018,26 @@ function bindEvents() {
     loadCaptcha();
   });
 
+  document.querySelectorAll('[data-kit-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextMode = btn.dataset.kitMode === 'update' ? 'update' : 'create';
+      if (nextMode === 'create' && kitSubmissionMode === 'update') {
+        clearKitDraft(true);
+      }
+      applyKitMode(nextMode, selectedTargetMemberId, false);
+      scheduleSaveKitDraft();
+    });
+  });
+
+  document.getElementById('kitTargetMemberSelect')?.addEventListener('change', (ev) => {
+    const chosenId = String(ev.target.value || '').trim();
+    selectedTargetMemberId = chosenId;
+    if (chosenId) {
+      populateKitFormFromMember(chosenId);
+      saveKitDraftNow();
+    }
+  });
+
   document.getElementById('kitCaptchaBox')?.addEventListener('click', () => {
     loadCaptcha();
   });
@@ -1042,6 +1103,11 @@ function bindEvents() {
     }
 
     if (isSubmittingOnline) return;
+    if (kitSubmissionMode === 'update' && !selectedTargetMemberId) {
+      showKitFeedback('请先在上方下拉框中选择您要修改的个人档案。', false);
+      document.getElementById('kitTargetMemberSelect')?.focus();
+      return;
+    }
     if (!currentCaptchaId) {
       showKitFeedback('正在获取安全验证码，若服务器维护中可使用下方应急离线包通道...', false);
       const ok = await loadCaptcha();
@@ -1055,6 +1121,9 @@ function bindEvents() {
       payload.append('captchaId', currentCaptchaId);
       payload.append('captchaCode', String(fd.get('captchaCode') || '').trim());
       payload.append('inviteCode', String(fd.get('inviteCode') || '').trim());
+      if (kitSubmissionMode === 'update' && selectedTargetMemberId) {
+        payload.append('targetMemberId', selectedTargetMemberId);
+      }
       payload.append('name', String(fd.get('name') || '').trim());
       payload.append('nameEn', String(fd.get('nameEn') || '').trim());
       payload.append('role', String(fd.get('role') || 'master'));
@@ -1120,12 +1189,14 @@ function bindEvents() {
         if (capInput) capInput.value = '';
       } else {
         setOfflineFallbackVisible(false);
+        const wasUpdate = kitSubmissionMode === 'update';
         clearKitDraft(false);
+        formEl.reset();
+        applyKitMode('create', '', false);
         showKitFeedback(
-          `✓ ${resJson.message || '提交成功！待管理员审核通过后将在门户展示。'}（回执单号：${resJson.submissionId || 'OK'}）`,
+          `✓ ${wasUpdate ? '档案修改申请已提交！管理员审核通过后将自动更新您的主页内容。' : resJson.message || '提交成功！待管理员审核通过后将在门户展示。'}（回执单号：${resJson.submissionId || 'OK'}）`,
           true
         );
-        formEl.reset();
         const prev = document.getElementById('kitAvatarPreview');
         if (prev) prev.style.display = 'none';
         await loadCaptcha();
@@ -1138,7 +1209,9 @@ function bindEvents() {
       );
     } finally {
       isSubmittingOnline = false;
-      if (submitBtn) submitBtn.textContent = '验证并推送至后端审核';
+      if (submitBtn) {
+        submitBtn.textContent = kitSubmissionMode === 'update' ? '验证并提交修改申请' : '验证并推送至后端审核';
+      }
     }
   });
 
@@ -1204,6 +1277,81 @@ function showKitFeedback(msg, isSuccess = false) {
   box.classList.toggle('success', isSuccess);
 }
 
+function applyKitMode(mode, preselectMemberId = '', autoFill = true) {
+  kitSubmissionMode = mode === 'update' ? 'update' : 'create';
+  document.getElementById('kitModeCreateBtn')?.classList.toggle('active', kitSubmissionMode === 'create');
+  document.getElementById('kitModeUpdateBtn')?.classList.toggle('active', kitSubmissionMode === 'update');
+  document.getElementById('kitTargetPicker')?.classList.toggle('visible', kitSubmissionMode === 'update');
+
+  const selectEl = document.getElementById('kitTargetMemberSelect');
+  const submitBtn = document.getElementById('kitSubmitBtn');
+  if (submitBtn && !isSubmittingOnline) {
+    submitBtn.textContent = kitSubmissionMode === 'update' ? '验证并提交修改申请' : '验证并推送至后端审核';
+  }
+
+  if (kitSubmissionMode === 'create') {
+    selectedTargetMemberId = '';
+    if (selectEl) selectEl.value = '';
+    const avatarNameInput = document.getElementById('kitAvatarName');
+    if (avatarNameInput && avatarNameInput.value.startsWith('默认保留')) {
+      avatarNameInput.value = '';
+      const prev = document.getElementById('kitAvatarPreview');
+      if (prev && !draftAvatarDataUri) prev.style.display = 'none';
+    }
+    return;
+  }
+
+  if (preselectMemberId) {
+    selectedTargetMemberId = preselectMemberId;
+    if (selectEl) selectEl.value = preselectMemberId;
+    if (autoFill) {
+      populateKitFormFromMember(preselectMemberId);
+    }
+  }
+}
+
+function populateKitFormFromMember(memberId) {
+  const form = document.getElementById('memberKitForm');
+  const m = (labData.members || []).find((item) => item.id === memberId);
+  if (!form || !m) return;
+
+  form.elements.name.value = m.name || '';
+  form.elements.nameEn.value = m.nameEn || '';
+  if (['postdoc', 'phd', 'master', 'undergrad', 'alumni'].includes(m.role)) {
+    form.elements.role.value = m.role;
+  }
+  form.elements.title.value = m.title || '';
+  form.elements.research.value = m.research || '';
+  form.elements.motto.value = m.motto || '';
+  form.elements.email.value = m.email || '';
+  form.elements.github.value = m.github || '';
+  form.elements.body.value = m.bodyRaw || '';
+
+  const avatarFileEl = document.getElementById('kitAvatarFile');
+  if (avatarFileEl) avatarFileEl.value = '';
+  draftAvatarDataUri = '';
+  draftAvatarFileName = '';
+  draftRestoredAvatarFile = null;
+
+  const avatarNameInput = document.getElementById('kitAvatarName');
+  const prev = document.getElementById('kitAvatarPreview');
+  if (m.avatarUrl) {
+    if (avatarNameInput) avatarNameInput.value = '默认保留当前已上线头像（点击右侧可上传新图替换）';
+    if (prev) {
+      prev.src = assetUrl(m.avatarUrl);
+      prev.style.display = 'block';
+    }
+  } else {
+    if (avatarNameInput) avatarNameInput.value = '';
+    if (prev) prev.style.display = 'none';
+  }
+
+  const statusEl = document.getElementById('kitDraftStatus');
+  if (statusEl) {
+    statusEl.textContent = `✓ 已自动载入「${m.name}」的当前主页内容，直接在对应段落修改即可`;
+  }
+}
+
 function setOfflineFallbackVisible(visible) {
   const box = document.getElementById('kitOfflineFallbackBox');
   if (box) box.classList.toggle('visible', Boolean(visible));
@@ -1214,6 +1362,8 @@ function saveKitDraftNow() {
   if (!form) return;
   const fd = new FormData(form);
   const draft = {
+    mode: kitSubmissionMode,
+    targetMemberId: kitSubmissionMode === 'update' ? selectedTargetMemberId : '',
     name: String(fd.get('name') || ''),
     nameEn: String(fd.get('nameEn') || ''),
     role: String(fd.get('role') || 'master'),
@@ -1260,6 +1410,23 @@ function restoreKitDraft() {
     if (!raw) return;
     const draft = JSON.parse(raw);
     if (!draft || typeof draft !== 'object') return;
+    if (draft.mode === 'update') {
+      applyKitMode('update', draft.targetMemberId || '', false);
+      if (draft.targetMemberId) {
+        const existing = (labData.members || []).find((x) => x.id === draft.targetMemberId);
+        if (existing?.avatarUrl && !draft.avatarDataUri) {
+          const nameInput = document.getElementById('kitAvatarName');
+          const prev = document.getElementById('kitAvatarPreview');
+          if (nameInput) nameInput.value = '默认保留当前已上线头像（点击右侧可上传新图替换）';
+          if (prev) {
+            prev.src = assetUrl(existing.avatarUrl);
+            prev.style.display = 'block';
+          }
+        }
+      }
+    } else {
+      applyKitMode('create', '', false);
+    }
     const fields = ['name', 'nameEn', 'role', 'title', 'research', 'motto', 'email', 'github', 'body'];
     let restoredAny = false;
     for (const key of fields) {
@@ -1306,6 +1473,7 @@ function clearKitDraft(resetForm = false) {
   if (resetForm) {
     const form = document.getElementById('memberKitForm');
     form?.reset();
+    applyKitMode('create', '', false);
     const prev = document.getElementById('kitAvatarPreview');
     if (prev) prev.style.display = 'none';
     const statusEl = document.getElementById('kitDraftStatus');
@@ -1316,6 +1484,10 @@ function clearKitDraft(resetForm = false) {
 function exportOfflineEmergencyPackage() {
   const form = document.getElementById('memberKitForm');
   if (!form) return;
+  if (kitSubmissionMode === 'update' && !selectedTargetMemberId) {
+    showKitFeedback('请先在上方下拉框中选择您要修改的个人档案后再导出。', false);
+    return;
+  }
   const fd = new FormData(form);
   const name = String(fd.get('name') || '').trim();
   const nameEn = String(fd.get('nameEn') || '').trim();
@@ -1327,6 +1499,9 @@ function exportOfflineEmergencyPackage() {
     schema: 'ai-physics-offline-submission/v1',
     exportedAt: new Date().toISOString(),
     profile: {
+      ...(kitSubmissionMode === 'update' && selectedTargetMemberId
+        ? { targetMemberId: selectedTargetMemberId }
+        : {}),
       name,
       nameEn,
       role: String(fd.get('role') || 'master'),

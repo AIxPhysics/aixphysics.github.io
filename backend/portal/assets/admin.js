@@ -422,8 +422,12 @@ async function switchTab(nextTab, forceReload = false) {
     }
     setBgSync(true);
     try {
-      const res = await apiRequest(`${ROOT}/submissions?status=${submissionFilter}`);
+      const [res, memRes] = await Promise.all([
+        apiRequest(`${ROOT}/submissions?status=${submissionFilter}`),
+        appState.members ? Promise.resolve({ members: appState.members }) : apiRequest(ROOT + "/members"),
+      ]);
       if (seq !== viewSeq) return;
+      appState.members = memRes.members;
       appState.submissionsByStatus[submissionFilter] = res.submissions;
       syncHeaderAndKpis();
       renderSubmissionsTab(panel, res.submissions);
@@ -767,12 +771,18 @@ function createSubmissionCard(entry, listContainer) {
 
   const info = el("div", undefined, "member-main");
   const titleLine = el("div", undefined, "member-title-line");
+  const matchedTarget = entry.targetMemberId
+    ? (appState.members || []).find((m) => m.id === entry.targetMemberId)
+    : null;
+  const modeLabel = entry.targetMemberId
+    ? `↻ 修改已有档案（${matchedTarget ? matchedTarget.name : entry.targetMemberId}）`
+    : "✦ 新增成员申请";
   titleLine.append(
     el("span", entry.name, "member-name"),
     el("span", entry.nameEn || "", "member-en"),
     el("span", ROLES[entry.role] || entry.role, `role-tag role-${entry.role}`),
     el("span", SUB_STATES[entry.status] || entry.status, `status-badge st-${entry.status}`),
-    el("span", entry.targetMemberId ? `更新现有成员: ${entry.targetMemberId}` : "新增成员申请", "order-chip")
+    el("span", modeLabel, entry.targetMemberId ? "status-badge st-pending" : "order-chip")
   );
   const sub = el(
     "div",

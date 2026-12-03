@@ -149,8 +149,12 @@ def check_submission(engine, settings, fields, ip, now):
 def save_submission(engine, settings, payload, image, ip, now):
     identifier = str(uuid4())
     with new_files() as add_file, write_session(engine) as db:
-        if payload.targetMemberId and not db.get(Member, payload.targetMemberId):
-            raise APIError(404, "NOT_FOUND", "要更新的成员不存在")
+        if payload.targetMemberId:
+            target_member = db.get(Member, payload.targetMemberId)
+            if not target_member:
+                raise APIError(404, "NOT_FOUND", "要更新的成员不存在")
+            if target_member.profile.get("role") == "pi":
+                raise APIError(403, "VALIDATION_ERROR", "课题组负责人档案仅限管理员在后台直接编辑")
         name = None
         if image:
             name, data = image

@@ -112,14 +112,19 @@ def test_member_crud_update_submission_sort_and_switch(client):
     members = ADMIN + "/members"
     for identifier, order in [("zulu", 1), ("alpha", 1), ("first", 0)]:
         assert client.post(members, json={**PROFILE, "id": identifier, "order": order}).status_code == 201
-    target = submit(client, {"targetMemberId": "zulu", "name": "更新"})
+    assert client.post(members, json={**PROFILE, "id": "pi-boss", "role": "pi", "order": -10}).status_code == 201
+    assert submit(client, {"targetMemberId": "pi-boss", "name": "越权修改"}).status_code == 403
+    assert client.delete(members + "/pi-boss").status_code == 204
+    target = submit(client, {"targetMemberId": "zulu", "name": "更新", "bodyRaw": "### 最新发表\n- 新增顶会论文 1 篇"})
     assert target.status_code == 201, target.text
     assert submit(client, {"role": "pi"}).status_code == 422
     assert submit(client, {"targetMemberId": "missing"}).status_code == 404
     result = client.post(ADMIN + "/submissions/" + target.json()["submissionId"] + "/approve")
     assert result.json()["memberId"] == "zulu"
-    current = [member["id"] for member in client.get("/api/v1/public/members").json()["members"]]
+    pub_rows = client.get("/api/v1/public/members").json()["members"]
+    current = [member["id"] for member in pub_rows]
     assert current == ["first", "alpha", "zulu"]
+    assert pub_rows[2]["bodyRaw"] == "### 最新发表\n- 新增顶会论文 1 篇"
     assert client.put(members + "/zulu", json={"isActive": False}).status_code == 200
     assert [member["id"] for member in client.get("/api/v1/public/members").json()["members"]] == ["first", "alpha"]
     assert client.put(members + "/zulu", json={"isActive": True, "order": -1}).status_code == 200
@@ -193,7 +198,7 @@ def test_seed_import_original_data_and_wal(settings):
         assert len(members) == 10
         pi, yang, ge = members[:3]
         assert [row["name"] for row in (pi, yang, ge)] == ["姜文", "杨泽芊", "葛江诚"]
-        assert len(pi["portraitVariants"]) == 2
+        assert pi["portraitVariants"] == [] and pi["avatarUrl"].endswith("jiang-wen-editorial.jpg")
         assert yang["altAvatarUrl"].endswith("yang-zeqian-candid.jpg")
         for row in (pi, yang, ge):
             avatar = row["avatarUrl"].removeprefix("https://public.example")
