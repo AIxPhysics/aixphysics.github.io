@@ -848,12 +848,20 @@ a {
   border: 1px solid var(--rule-line);
   background: var(--paper-bg);
   color: var(--ink-primary);
+  cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .swiss-link:hover {
   border-color: var(--ink-primary);
   background: var(--ink-primary);
+  color: #ffffff;
+}
+
+.swiss-link.is-copied,
+.copi-mail-link.is-copied {
+  border-color: #15803d;
+  background: #15803d;
   color: #ffffff;
 }
 
@@ -906,11 +914,27 @@ a {
   height: 100%;
   object-fit: cover;
   object-position: center 18%;
-  transition: opacity 0.28s ease, transform 0.6s var(--ease-editorial);
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1), transform 0.6s var(--ease-editorial);
 }
 
-.copi-pic img.switching {
-  opacity: 0.25;
+.copi-pic img.reel-img,
+.scholar-portrait img.reel-img,
+.drawer-avatar-box img.reel-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity, transform;
+}
+
+.copi-pic img.reel-img.is-active,
+.scholar-portrait img.reel-img.is-active,
+.drawer-avatar-box img.reel-img.is-active {
+  opacity: 1;
+  z-index: 1;
 }
 
 .copi-pic.has-easter-egg {
@@ -919,6 +943,7 @@ a {
 
 .easter-egg-dot {
   position: absolute;
+  z-index: 2;
   right: 8px;
   bottom: 8px;
   padding: 3px 7px;
@@ -1012,9 +1037,10 @@ a {
   font-family: var(--font-mono);
   font-size: 0.72rem;
   color: var(--ink-secondary);
-  padding: 2px 8px;
+  padding: 3px 9px;
   border: 1px solid var(--rule-line);
   background: var(--paper-bg);
+  cursor: pointer;
   transition: all 0.2s ease;
 }
 
@@ -1521,6 +1547,22 @@ a {
 .kit-target-hint {
   font-size: 0.78rem;
   color: var(--ink-secondary);
+}
+
+.drawer-avatar-box {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  overflow: hidden;
+  border: 1px solid var(--rule-line);
+  background: var(--paper-warm);
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.drawer-avatar-box.has-easter-egg {
+  cursor: pointer;
 }
 
 .drawer-foot-bar {

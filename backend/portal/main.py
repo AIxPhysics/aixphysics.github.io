@@ -109,7 +109,8 @@ def create_app(settings=None, clock=time.time):
         if not referenced or not path.is_file():
             raise APIError(404, "NOT_FOUND", "Not Found")
         return FileResponse(path, media_type=MIME[path.suffix], headers={
-            "X-Content-Type-Options": "nosniff", "Cache-Control": "public, no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
         })
 
     @app.post("/api/v1/submissions", status_code=201)

@@ -44,6 +44,7 @@ try {
 
 const activePortraitIndexMap = {};
 const memberPhotoIndexMap = {};
+const warmDecodedImages = new Map();
 const staticMembersById = Object.fromEntries(
   (initialLabData.members || []).map((m) => [m.id, m])
 );
@@ -242,10 +243,46 @@ function formatPhotoCycleBadge(idx, total) {
   return `📷 ${idx + 1}/${total}`;
 }
 
+function warmDecodeUrl(url) {
+  if (!url || warmDecodedImages.has(url)) return;
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = url;
+  warmDecodedImages.set(url, img);
+  if (typeof img.decode === 'function') {
+    img.decode().catch(() => {});
+  }
+}
+
+async function copyTextToClipboard(text) {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', 'true');
+    area.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function renderAvatar(member, forcedSrc = '') {
   const src = forcedSrc || (member.avatarUrl ? assetUrl(member.avatarUrl) : '');
   if (src) {
-    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(member.name)}" loading="lazy" />`;
+    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(member.name)}" decoding="async" />`;
   }
   return `
     <div class="paper-monogram">
@@ -255,10 +292,26 @@ function renderAvatar(member, forcedSrc = '') {
   `;
 }
 
+/**
+ * 多图层预解码叠放：所有封面与生活照在 DOM 内叠放并后台预解码，点击切换仅触发纯 GPU 透明度过渡，实现 0ms 瞬时切换
+ */
+function renderPhotoDeck(member, reel, activeIdx = 0) {
+  if (!reel.length) return renderAvatar(member);
+  reel.forEach((u) => warmDecodeUrl(u));
+  return reel
+    .map(
+      (u, idx) =>
+        `<img class="reel-img ${idx === activeIdx ? 'is-active' : ''}" data-reel-idx="${idx}" src="${escapeHtml(u)}" alt="${escapeHtml(member.name)}" decoding="async" />`
+    )
+    .join('');
+}
+
 function renderLinks(member) {
   const items = [];
   if (member.email) {
-    items.push(`<a class="swiss-link" href="mailto:${escapeHtml(member.email)}">✉ ${escapeHtml(member.email)} ↗</a>`);
+    items.push(
+      `<button type="button" class="swiss-link" data-copy-email="${escapeHtml(member.email)}" title="点击复制邮箱到剪贴板">✉ ${escapeHtml(member.email)} · 点击复制</button>`
+    );
   }
   if (member.website) items.push(`<a class="swiss-link" href="${escapeHtml(member.website)}" target="_blank" rel="noopener">西电教师主页 ↗</a>`);
   if (member.scholar) items.push(`<a class="swiss-link" href="${escapeHtml(member.scholar)}" target="_blank" rel="noopener">GOOGLE SCHOLAR ↗</a>`);
@@ -599,24 +652,13 @@ function buildGalleryHtml() {
                 const reel = getMemberPhotoReel(copi);
                 const hasEgg = reel.length > 1;
                 const curIdx = hasEgg ? (memberPhotoIndexMap[copi.id] || 0) % reel.length : 0;
-                const displayUrl = reel[curIdx] || '';
-                if (hasEgg) {
-                  reel.slice(1).forEach((u) => {
-                    const preload = new Image();
-                    preload.src = u;
-                  });
-                }
                 return `
               <article class="copi-sheet reveal" data-member-id="${escapeHtml(copi.id)}">
                 <div
                   class="copi-pic ${hasEgg ? 'has-easter-egg' : ''}"
                   ${hasEgg ? `data-cycle-member="${escapeHtml(copi.id)}" title="点击切换生活照 (${curIdx + 1}/${reel.length})"` : ''}
                 >
-                  ${
-                    displayUrl
-                      ? `<img src="${escapeHtml(displayUrl)}" alt="${escapeHtml(copi.name)}" loading="lazy" />`
-                      : renderAvatar(copi)
-                  }
+                  ${renderPhotoDeck(copi, reel, curIdx)}
                   ${hasEgg ? `<span class="easter-egg-dot">${escapeHtml(formatPhotoCycleBadge(curIdx, reel.length))}</span>` : ''}
                 </div>
                 <div>
@@ -634,7 +676,7 @@ function buildGalleryHtml() {
                     <span class="copi-sheet-cta">查看完整成果与简介 ↗</span>
                     ${
                       copi.email
-                        ? `<a class="copi-mail-link" href="mailto:${escapeHtml(copi.email)}" data-stop-drawer="1">✉ ${escapeHtml(copi.email)}</a>`
+                        ? `<button type="button" class="copi-mail-link" data-copy-email="${escapeHtml(copi.email)}" title="点击复制邮箱到剪贴板">✉ ${escapeHtml(copi.email)}</button>`
                         : ''
                     }
                   </div>
@@ -681,20 +723,13 @@ function buildGalleryHtml() {
               const reel = getMemberPhotoReel(m);
               const hasEgg = reel.length > 1;
               const curIdx = hasEgg ? (memberPhotoIndexMap[m.id] || 0) % reel.length : 0;
-              const displayUrl = reel[curIdx] || '';
-              if (hasEgg) {
-                reel.slice(1).forEach((u) => {
-                  const preload = new Image();
-                  preload.src = u;
-                });
-              }
               return `
             <article class="scholar-card reveal visible" data-member-id="${escapeHtml(m.id)}">
               <div
                 class="scholar-portrait ${hasEgg ? 'has-easter-egg' : ''}"
                 ${hasEgg ? `data-cycle-member="${escapeHtml(m.id)}" title="点击切换照片 (${curIdx + 1}/${reel.length})"` : ''}
               >
-                ${renderAvatar(m, displayUrl)}
+                ${renderPhotoDeck(m, reel, curIdx)}
                 ${hasEgg ? `<span class="easter-egg-dot">${escapeHtml(formatPhotoCycleBadge(curIdx, reel.length))}</span>` : ''}
               </div>
               <div>
@@ -987,11 +1022,10 @@ function showMemberDrawer(memberId) {
     <div style="display:flex;gap:22px;align-items:center;margin:14px 0 24px">
       <div
         id="drawerAvatarBox"
-        class="${hasMulti ? 'has-easter-egg' : ''}"
-        style="position:relative;width:96px;height:96px;overflow:hidden;border:1px solid var(--rule-line);background:var(--paper-warm);flex-shrink:0;display:grid;place-items:center;${hasMulti ? 'cursor:pointer' : ''}"
+        class="drawer-avatar-box ${hasMulti ? 'has-easter-egg' : ''}"
         ${hasMulti ? `title="点击切换照片 (${drawerIdx + 1}/${reel.length})"` : ''}
       >
-        ${renderAvatar(member, reel[drawerIdx] || '')}
+        ${renderPhotoDeck(member, reel, drawerIdx)}
         ${hasMulti ? `<span class="easter-egg-dot" style="opacity:1;transform:none">${escapeHtml(formatPhotoCycleBadge(drawerIdx, reel.length))}</span>` : ''}
       </div>
       <div>
@@ -1017,14 +1051,16 @@ function showMemberDrawer(memberId) {
       }
     </div>
   `;
+  body.querySelectorAll('[data-copy-email]').forEach((btn) => bindCopyEmailButton(btn));
   if (hasMulti) {
     document.getElementById('drawerAvatarBox')?.addEventListener('click', () => {
       drawerIdx = (drawerIdx + 1) % reel.length;
       memberPhotoIndexMap[member.id] = drawerIdx;
       const box = document.getElementById('drawerAvatarBox');
-      const img = box?.querySelector('img');
+      box?.querySelectorAll('.reel-img').forEach((imgEl, idx) => {
+        imgEl.classList.toggle('is-active', idx === drawerIdx);
+      });
       const dot = box?.querySelector('.easter-egg-dot');
-      if (img) img.src = reel[drawerIdx];
       if (dot) dot.textContent = formatPhotoCycleBadge(drawerIdx, reel.length);
     });
   }
@@ -1050,6 +1086,27 @@ function showLightbox(type, id) {
   document.getElementById('lightboxTitle').textContent = item.title || '';
   document.getElementById('lightboxDesc').textContent = item.bodyRaw || '';
   openModal('lightboxModal');
+}
+
+function bindCopyEmailButton(btn) {
+  if (!btn || btn._copyBound) return;
+  btn._copyBound = true;
+  const origText = btn.textContent;
+  btn.addEventListener('click', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const email = btn.dataset.copyEmail || '';
+    if (!email) return;
+    await copyTextToClipboard(email);
+    btn.classList.add('is-copied');
+    btn.textContent = `✓ 已复制 ${email}`;
+    showSyncNotice(`✓ 已复制邮箱：${email}`);
+    clearTimeout(btn._resetTimer);
+    btn._resetTimer = setTimeout(() => {
+      btn.classList.remove('is-copied');
+      btn.textContent = origText;
+    }, 2200);
+  });
 }
 
 function bindEvents() {
@@ -1098,7 +1155,9 @@ function bindEvents() {
     linkEl.addEventListener('click', (e) => e.stopPropagation());
   });
 
-  // 导师与学者头像多张生活照点击循环切换（阻止冒泡打开抽屉）
+  document.querySelectorAll('[data-copy-email]').forEach((btn) => bindCopyEmailButton(btn));
+
+  // 导师与学者头像多张生活照点击循环切换（多图层预解码叠放，0ms 纯 GPU 透明度切换）
   document.querySelectorAll('[data-cycle-member]').forEach((picBox) => {
     picBox.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1108,19 +1167,12 @@ function bindEvents() {
       if (reel.length <= 1) return;
       const nextIdx = ((memberPhotoIndexMap[id] || 0) + 1) % reel.length;
       memberPhotoIndexMap[id] = nextIdx;
-      const img = picBox.querySelector('img');
+      picBox.querySelectorAll('.reel-img').forEach((imgEl, idx) => {
+        imgEl.classList.toggle('is-active', idx === nextIdx);
+      });
       const dot = picBox.querySelector('.easter-egg-dot');
-      const targetSrc = reel[nextIdx];
-      if (img && targetSrc) {
-        img.classList.add('switching');
-        setTimeout(() => {
-          img.src = targetSrc;
-          if (dot) dot.textContent = formatPhotoCycleBadge(nextIdx, reel.length);
-          picBox.title = `点击切换照片 (${nextIdx + 1}/${reel.length})`;
-          img.onload = () => img.classList.remove('switching');
-          setTimeout(() => img.classList.remove('switching'), 120);
-        }, 125);
-      }
+      if (dot) dot.textContent = formatPhotoCycleBadge(nextIdx, reel.length);
+      picBox.title = `点击切换照片 (${nextIdx + 1}/${reel.length})`;
     });
   });
 
@@ -1163,16 +1215,13 @@ function bindEvents() {
   const copyBtn = document.getElementById('copyEmailBtn');
   copyBtn?.addEventListener('click', async () => {
     const email = copyBtn.dataset.email || '';
-    try {
-      await navigator.clipboard.writeText(email);
-      const hint = document.getElementById('copyHint');
-      if (hint) {
-        hint.textContent = '已复制 ✓';
-        setTimeout(() => (hint.textContent = '点击复制邮箱'), 2000);
-      }
-    } catch {
-      window.location.href = `mailto:${email}`;
+    await copyTextToClipboard(email);
+    const hint = document.getElementById('copyHint');
+    if (hint) {
+      hint.textContent = '已复制 ✓';
+      setTimeout(() => (hint.textContent = '点击复制邮箱'), 2200);
     }
+    showSyncNotice(`✓ 已复制课题组邮箱：${email}`);
   });
 
   document.getElementById('openMemberKitBtn')?.addEventListener('click', () => {
@@ -1660,8 +1709,8 @@ function renderLiveHomepageCardPreview() {
         ${hasMulti ? 'title="点击测试多张照片切换效果"' : ''}
       >
         ${
-          currentSrc
-            ? `<img src="${escapeHtml(currentSrc)}" alt="${escapeHtml(name)}" />`
+          reel.length
+            ? renderPhotoDeck({ name, nameEn, role }, reel, livePreviewCycleIdx)
             : `<div class="paper-monogram"><span class="glyph">${escapeHtml(getInitials(name, nameEn))}</span><span class="role-tag">${escapeHtml(role.toUpperCase())}</span></div>`
         }
         ${
@@ -1681,7 +1730,12 @@ function renderLiveHomepageCardPreview() {
   if (hasMulti) {
     document.getElementById('kitPreviewCardPortrait')?.addEventListener('click', () => {
       livePreviewCycleIdx = (livePreviewCycleIdx + 1) % reel.length;
-      renderLiveHomepageCardPreview();
+      const box = document.getElementById('kitPreviewCardPortrait');
+      box?.querySelectorAll('.reel-img').forEach((imgEl, idx) => {
+        imgEl.classList.toggle('is-active', idx === livePreviewCycleIdx);
+      });
+      const dot = box?.querySelector('.easter-egg-dot');
+      if (dot) dot.textContent = `${formatPhotoCycleBadge(livePreviewCycleIdx, reel.length)} 点击测试`;
     });
   }
 }
