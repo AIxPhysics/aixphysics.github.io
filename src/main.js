@@ -630,7 +630,7 @@ function buildGalleryHtml() {
                   ? `<ul class="pi-badges">${pi.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
                   : ''
               }
-              <div class="pi-prose">${pi.bodyHtml || ''}</div>
+              <div class="pi-prose">${enhanceRichHtml(pi.bodyHtml || '')}</div>
               <div class="link-row">${renderLinks(pi)}</div>
             </div>
           </div>
@@ -1008,6 +1008,14 @@ function closeModal(id) {
   }
 }
 
+function enhanceRichHtml(rawHtml) {
+  if (!rawHtml) return '';
+  return String(rawHtml).replace(
+    /<a\s+href="(https?:\/\/[^"]+)"(?![^>]*\btarget=)/gi,
+    '<a href="$1" target="_blank" rel="noopener noreferrer"'
+  );
+}
+
 function showMemberDrawer(memberId) {
   const member = labData.members.find((m) => m.id === memberId);
   if (!member) return;
@@ -1038,7 +1046,7 @@ function showMemberDrawer(memberId) {
     ${member.research ? `<div style="font-size:0.88rem;margin-bottom:16px"><strong>研究方向：</strong>${escapeHtml(member.research)}</div>` : ''}
     <div class="link-row">${renderLinks(member)}</div>
     <div class="paper-markdown">
-      ${member.bodyHtml || '<p>暂未添加详细个人介绍。</p>'}
+      ${enhanceRichHtml(member.bodyHtml) || '<p>暂未添加详细个人介绍。</p>'}
     </div>
     <div class="drawer-foot-bar">
       <div style="font-family:var(--font-mono);font-size:0.7rem;color:var(--ink-muted)">
