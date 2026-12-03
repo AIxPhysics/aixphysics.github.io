@@ -8,6 +8,7 @@ avatar: "yang-zeqian.jpg"
 altAvatar: "yang-zeqian-candid.jpg"
 research: "AI × Physics 物理场建模 · 智能超材料（Metamaterials）感知调控"
 motto: "以人工微结构超材料重塑物理波前，为智能感知注入底层物理自由度。"
+email: "zeqianyang1997@163.com"
 highlights:
   - "西安电子科技大学博士 · 汽车电子研究所全职博士后"
   - "以第一作者身份在高水平期刊与国际会议发表学术论文 8 篇"

@@ -1001,6 +1001,29 @@ a {
   padding-bottom: 2px;
 }
 
+.copi-foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.copi-mail-link {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+  padding: 2px 8px;
+  border: 1px solid var(--rule-line);
+  background: var(--paper-bg);
+  transition: all 0.2s ease;
+}
+
+.copi-mail-link:hover {
+  border-color: var(--ink-primary);
+  color: var(--ink-primary);
+  background: #ffffff;
+}
+
 /* Regular Members Directory */
 .directory-bar {
   display: flex;

@@ -30,6 +30,7 @@ let activeCropImgObj = null;
 let livePreviewCycleIdx = 0;
 
 const DRAFT_STORAGE_KEY = 'ai_physics_submission_draft_v2';
+const MEMBERS_CACHE_KEY = 'ai_physics_cached_members_v1';
 const RUNTIME_API_KEY = 'ai_physics_runtime_api_base';
 const REMOTE_SITE_JSON_URL =
   'https://raw.githubusercontent.com/MrJQ-Huang/AI-Physics-homepage/main/01-content/site.json';
@@ -46,6 +47,24 @@ const memberPhotoIndexMap = {};
 const staticMembersById = Object.fromEntries(
   (initialLabData.members || []).map((m) => [m.id, m])
 );
+
+// 启动第 0 毫秒优先读取本地缓存的上一次真实后端名单，彻底消除刷新时先闪旧静态快照再跳变的问题
+try {
+  const rawCached = localStorage.getItem(MEMBERS_CACHE_KEY);
+  if (rawCached) {
+    const parsedCache = JSON.parse(rawCached);
+    if (Array.isArray(parsedCache?.members) && parsedCache.members.length > 0) {
+      const hydrated = parsedCache.members.map((m) => {
+        const staticRef = staticMembersById[m.id];
+        return staticRef ? { ...m, email: m.email || staticRef.email || '' } : m;
+      });
+      labData = { ...initialLabData, members: hydrated };
+      lastBackendUpdatedAt = Number(parsedCache.updatedAt || 0);
+    }
+  }
+} catch {
+  // 忽略缓存解析错误，自动回退内置静态快照
+}
 
 function getApiBaseUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -238,7 +257,9 @@ function renderAvatar(member, forcedSrc = '') {
 
 function renderLinks(member) {
   const items = [];
-  if (member.email) items.push(`<a class="swiss-link" href="mailto:${escapeHtml(member.email)}">EMAIL ↗</a>`);
+  if (member.email) {
+    items.push(`<a class="swiss-link" href="mailto:${escapeHtml(member.email)}">✉ ${escapeHtml(member.email)} ↗</a>`);
+  }
   if (member.website) items.push(`<a class="swiss-link" href="${escapeHtml(member.website)}" target="_blank" rel="noopener">西电教师主页 ↗</a>`);
   if (member.scholar) items.push(`<a class="swiss-link" href="${escapeHtml(member.scholar)}" target="_blank" rel="noopener">GOOGLE SCHOLAR ↗</a>`);
   if (member.github) items.push(`<a class="swiss-link" href="${escapeHtml(member.github)}" target="_blank" rel="noopener">GITHUB ↗</a>`);
@@ -609,7 +630,14 @@ function buildGalleryHtml() {
                       ? `<ul class="copi-highlights">${copi.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
                       : ''
                   }
-                  <span class="copi-sheet-cta">查看完整成果与简介 ↗</span>
+                  <div class="copi-foot-actions">
+                    <span class="copi-sheet-cta">查看完整成果与简介 ↗</span>
+                    ${
+                      copi.email
+                        ? `<a class="copi-mail-link" href="mailto:${escapeHtml(copi.email)}" data-stop-drawer="1">✉ ${escapeHtml(copi.email)}</a>`
+                        : ''
+                    }
+                  </div>
                 </div>
               </article>
             `;
@@ -1064,6 +1092,10 @@ function bindEvents() {
 
   document.querySelectorAll('[data-member-id]').forEach((el) => {
     el.addEventListener('click', () => showMemberDrawer(el.dataset.memberId));
+  });
+
+  document.querySelectorAll('[data-stop-drawer]').forEach((linkEl) => {
+    linkEl.addEventListener('click', (e) => e.stopPropagation());
   });
 
   // 导师与学者头像多张生活照点击循环切换（阻止冒泡打开抽屉）
@@ -2236,6 +2268,7 @@ async function syncApprovedMembersFromBackend(silentCheck = false) {
       };
       return {
         ...m,
+        email: m.email || staticRef?.email || '',
         avatarUrl: fixUrl(m.avatarUrl, staticRef?.avatarUrl),
         altAvatarUrl: fixUrl(m.altAvatarUrl, staticRef?.altAvatarUrl),
         extraAvatarUrls: Array.isArray(m.extraAvatarUrls)
@@ -2251,9 +2284,18 @@ async function syncApprovedMembersFromBackend(silentCheck = false) {
           : [],
       };
     });
+    const changed = JSON.stringify(normalized) !== JSON.stringify(labData.members);
     labData = { ...labData, members: normalized };
+    try {
+      localStorage.setItem(
+        MEMBERS_CACHE_KEY,
+        JSON.stringify({ updatedAt: lastBackendUpdatedAt, members: normalized })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
     const anyModalOpen = document.querySelector('.modal-mask.open');
-    if (!anyModalOpen) {
+    if (changed && !anyModalOpen) {
       renderApp(true);
     }
   } catch {
