@@ -57,6 +57,7 @@ try {
     if (Array.isArray(parsedCache?.members) && parsedCache.members.length > 0) {
       const hydrated = parsedCache.members.map((m) => {
         const staticRef = staticMembersById[m.id];
+        if (staticRef?.role === 'pi') return staticRef;
         return staticRef ? { ...m, email: m.email || staticRef.email || '' } : m;
       });
       labData = { ...initialLabData, members: hydrated };
@@ -2328,6 +2329,9 @@ async function syncApprovedMembersFromBackend(silentCheck = false) {
         if (u.startsWith('/api/')) return `${apiBase}${u}`;
         return u;
       };
+      if (staticRef?.role === 'pi') {
+        return staticRef;
+      }
       return {
         ...m,
         email: m.email || staticRef?.email || '',
