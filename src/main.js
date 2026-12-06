@@ -55,11 +55,28 @@ try {
   if (rawCached) {
     const parsedCache = JSON.parse(rawCached);
     if (Array.isArray(parsedCache?.members) && parsedCache.members.length > 0) {
+      const cachedIds = new Set(parsedCache.members.map((m) => m.id));
       const hydrated = parsedCache.members.map((m) => {
         const staticRef = staticMembersById[m.id];
-        if (staticRef?.role === 'pi') return staticRef;
-        return staticRef ? { ...m, email: m.email || staticRef.email || '' } : m;
+        if (!staticRef) return m;
+        if (staticRef.role === 'pi') return staticRef;
+        return {
+          ...m,
+          email: m.email || staticRef.email || '',
+          avatarUrl: staticRef.avatarUrl || m.avatarUrl || '',
+          altAvatarUrl: staticRef.altAvatarUrl || m.altAvatarUrl || '',
+          extraAvatarUrls:
+            Array.isArray(staticRef.extraAvatarUrls) && staticRef.extraAvatarUrls.length > 0
+              ? staticRef.extraAvatarUrls
+              : m.extraAvatarUrls || [],
+        };
       });
+      for (const sm of initialLabData.members || []) {
+        if (!cachedIds.has(sm.id)) {
+          hydrated.push(sm);
+        }
+      }
+      hydrated.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || String(a.id).localeCompare(String(b.id), 'zh-CN'));
       labData = { ...initialLabData, members: hydrated };
       lastBackendUpdatedAt = Number(parsedCache.updatedAt || 0);
     }
