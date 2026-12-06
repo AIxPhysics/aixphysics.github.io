@@ -437,4 +437,63 @@ def test_multi_lifestyle_photos_submit_preview_approve_and_update(client):
     assert updated_pub["extraAvatarUrls"][2] != pub_member["extraAvatarUrls"][2]
 
 
+def test_member_toggle_edit_and_delete_sync_to_github(client, app, settings, now, monkeypatch):
+    agreed = replace(settings, github_pat="pat-sync-lifecycle")
+    app.state.settings = agreed
+    assert login(client).status_code == 200
+
+    # 1. 管理员新增成员 -> 入队第 1 条 SyncJob (isActive: true)
+    created = client.post(
+        f"{ADMIN}/members",
+        json={**PROFILE, "id": "lifecycle-student", "name": "上下架测试同学", "order": 15},
+    )
+    assert created.status_code == 201
+
+    # 2. 管理员拨开关点击下架 (isActive: False) -> 入队第 2 条 SyncJob (isActive: false)
+    offlined = client.put(f"{ADMIN}/members/lifecycle-student", json={"isActive": False})
+    assert offlined.status_code == 200
+
+    # 3. 管理员重新上架并调整排序 -> 入队第 3 条 SyncJob (isActive: true, order: 8)
+    relived = client.put(f"{ADMIN}/members/lifecycle-student", json={"isActive": True, "order": 8})
+    assert relived.status_code == 200
+
+    # 4. 管理员删除成员 -> 入队第 4 条删除 SyncJob (deletePaths)
+    deleted = client.delete(f"{ADMIN}/members/lifecycle-student")
+    assert deleted.status_code == 204
+
+    pushed_trees = []
+
+    def fake_github(_settings, method, path, data=None):
+        if method == "GET" and path.startswith("ref/heads/"):
+            return {"object": {"sha": "head-1"}}
+        if method == "GET" and path.startswith("commits/"):
+            return {"tree": {"sha": "base-1"}}
+        if method == "POST" and path == "trees":
+            pushed_trees.append(data["tree"])
+            return {"sha": f"tree-{len(pushed_trees)}"}
+        if method == "POST" and path == "commits":
+            return {"sha": f"commit-{len(pushed_trees)}"}
+        return {}
+
+    monkeypatch.setattr(sync, "github", fake_github)
+    monkeypatch.setattr(sync, "repo_file_exists", lambda _s, _p, _b: True)
+
+    for _ in range(4):
+        sync.run_one(app.state.engine, agreed, lambda: now[0])
+
+    assert len(pushed_trees) == 4
+    assert "isActive: true" in pushed_trees[0][0]["content"]
+    assert "isActive: false" in pushed_trees[1][0]["content"]
+    assert "isActive: true" in pushed_trees[2][0]["content"] and "order: 8" in pushed_trees[2][0]["content"]
+    assert pushed_trees[3] == [{
+        "path": "01-content/members/lifecycle-student.md",
+        "type": "blob",
+        "mode": "100644",
+        "sha": None,
+    }]
+    with Session(app.state.engine) as db:
+        assert db.query(SyncJob).filter_by(committed=False).count() == 0
+
+
+
 

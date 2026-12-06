@@ -230,7 +230,7 @@ def startup(engine, settings, now):
                     avatar = next((name for slug in (path.stem, short) for ext in MIME
                                    if (name := image_for(avatars, slug + ext))), None)
                 db.add(Member(id=path.stem, order=int(fields.get("order", 999)), profile=profile,
-                              is_active=True, portraits=portraits,
+                              is_active=bool(fields.get("isActive", True)), portraits=portraits,
                               avatar=portraits[0]["filename"] if portraits else avatar,
                               alt_avatar=image_for(avatars, fields.get("altAvatar"))))
         config.seeded = True

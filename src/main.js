@@ -71,9 +71,12 @@ try {
               : m.extraAvatarUrls || [],
         };
       });
-      for (const sm of initialLabData.members || []) {
-        if (!cachedIds.has(sm.id)) {
-          hydrated.push(sm);
+      // 仅当静态包构建时间晚于本地缓存时间（例如新静态构建上线）时补入新增静态成员，避免刚在后台下架的成员被旧静态包回填闪烁
+      if (Number(initialLabData.updatedAt || 0) > Number(parsedCache.updatedAt || 0)) {
+        for (const sm of initialLabData.members || []) {
+          if (!cachedIds.has(sm.id)) {
+            hydrated.push(sm);
+          }
         }
       }
       hydrated.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || String(a.id).localeCompare(String(b.id), 'zh-CN'));

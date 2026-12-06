@@ -254,7 +254,7 @@ function loadAllContent(rootDir) {
       extraAvatarUrls,
       portraitVariants,
     };
-  });
+  }).filter((m) => m.isActive !== false);
 
   return {
     site,

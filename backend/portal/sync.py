@@ -18,10 +18,17 @@ from .db import Config, LinkConfig, Member, Submission, SyncJob, audit, write_se
 LOGGER = logging.getLogger(__name__)
 
 
+def has_github_pat(db: Session, settings) -> bool:
+    row = db.get(LinkConfig, 1)
+    pat = row.github_pat_override if row and row.github_pat_override else settings.github_pat
+    return bool(pat)
+
+
 def enqueue_sync(db, member):
     profile = {**member.profile}
     body = profile.pop("bodyRaw")
     profile["order"] = member.order
+    profile["isActive"] = bool(member.is_active)
     profile["avatar"] = member.avatar or ""
     profile["altAvatar"] = member.alt_avatar or ""
     profile["portraits"] = [f'{item["label"]}|{item["filename"]}' for item in member.portraits]
@@ -43,6 +50,33 @@ def enqueue_sync(db, member):
     db.add(SyncJob(member_id=member.id, files={"markdown": files, "avatars": avatars}))
 
 
+def enqueue_delete_sync(db, member_id: str):
+    db.add(SyncJob(
+        member_id=member_id,
+        files={
+            "markdown": {},
+            "avatars": [],
+            "deletePaths": [f"01-content/members/{member_id}.md"],
+        },
+    ))
+
+
+def repo_file_exists(settings, path: str, branch: str) -> bool:
+    url = f"https://api.github.com/repos/{settings.github_repo}/contents/{quote(path)}?ref={branch}"
+    req = Request(url, headers={
+        "Authorization": "Bearer " + settings.github_pat,
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "ai-physics-portal",
+    })
+    try:
+        with urlopen(req, timeout=8) as resp:
+            return resp.status == 200
+    except HTTPError as err:
+        if err.code == 404:
+            return False
+        raise
+
+
 def github(settings, method, path, data=None):
     request = Request("https://api.github.com/repos/" + settings.github_repo + "/git/" + path,
                       method=method, data=json.dumps(data).encode() if data is not None else None,
@@ -60,20 +94,40 @@ def run_one(engine, settings, clock):
     if job is None:
         return
     branch = quote(settings.github_branch, safe="/")
+    delete_paths = list(job.files.get("deletePaths") or [])
+    existing_deletes = [p for p in delete_paths if repo_file_exists(settings, p, branch)]
+    markdown_items = dict(job.files.get("markdown") or {})
+    avatar_items = [
+        fn for fn in (job.files.get("avatars") or [])
+        if (settings.storage / "public" / fn).is_file()
+    ]
+    if not markdown_items and not avatar_items and not existing_deletes:
+        with write_session(engine) as db:
+            db.get(SyncJob, job.id).committed = True
+        return
+
     head = github(settings, "GET", "ref/heads/" + branch)["object"]["sha"]
     base_tree = github(settings, "GET", "commits/" + head)["tree"]["sha"]
     entries = [{"path": name, "content": text, "type": "blob", "mode": "100644"}
-               for name, text in job.files["markdown"].items()]
-    for filename in job.files["avatars"]:
+               for name, text in markdown_items.items()]
+    for filename in avatar_items:
         data = (settings.storage / "public" / filename).read_bytes()
         blob = github(settings, "POST", "blobs",
                       {"content": base64.b64encode(data).decode(), "encoding": "base64"})
         entries.append({"path": "01-content/members/avatars/" + filename, "type": "blob",
                         "mode": "100644", "sha": blob["sha"]})
+    for del_path in existing_deletes:
+        entries.append({"path": del_path, "type": "blob", "mode": "100644", "sha": None})
+
     new_tree = github(settings, "POST", "trees", {"base_tree": base_tree, "tree": entries})["sha"]
     if new_tree != base_tree:
+        commit_msg = (
+            f"Remove deleted member {job.member_id}"
+            if existing_deletes and not markdown_items
+            else f"Archive approved member {job.member_id}"
+        )
         commit = github(settings, "POST", "commits", {
-            "message": f"Archive approved member {job.member_id}", "tree": new_tree, "parents": [head]})
+            "message": commit_msg, "tree": new_tree, "parents": [head]})
         github(settings, "PATCH", "refs/heads/" + branch, {"sha": commit["sha"], "force": False})
     with write_session(engine) as db:
         db.get(SyncJob, job.id).committed = True

@@ -14,8 +14,8 @@ from .db import Audit, Config, LinkConfig, Member, Submission, audit, touch_memb
 from .schemas import (AdminProfile, FileName, InviteChange, LinkConfigUpdate, Login,
                       MemberCreate, MemberId, PasswordChange, Profile, ReviewProfile)
 from .security import APIError, COOKIE, SESSION_SECONDS, check_session, hash_secret, login, matches
-from .sync import (effective_settings, enqueue_sync, get_or_init_link_config,
-                   inspect_link_status, push_api_url_to_github)
+from .sync import (effective_settings, enqueue_delete_sync, enqueue_sync, get_or_init_link_config,
+                   has_github_pat, inspect_link_status, push_api_url_to_github)
 from .transport import form_parts, form_parts_with_extras, json_object
 
 router = APIRouter()
@@ -324,7 +324,7 @@ def approve(identifier: str, request: Request, actor: Admin):
         item.profile = clean_sub_profile
         touch_members(db, now)
         audit(db, now, ip, "submission.approved", identifier, actor)
-        if effective_settings(engine, request.app.state.settings).github_pat:
+        if has_github_pat(db, request.app.state.settings):
             enqueue_sync(db, member)
     if old:
         remove_pending(storage / "pending" / old)
@@ -431,6 +431,8 @@ def save_member(request, actor, identifier, data, image, extra_images=()):
         apply_member(member, payload)
         touch_members(db, now)
         audit(db, now, ip, "member.updated" if identifier else "member.created", member.id, actor)
+        if has_github_pat(db, request.app.state.settings):
+            enqueue_sync(db, member)
     return member_view(member, admin=True)
 
 
@@ -442,6 +444,8 @@ def delete_member(identifier: str, request: Request, actor: Admin):
         db.delete(member)
         touch_members(db, now)
         audit(db, now, ip, "member.deleted", identifier, actor)
+        if has_github_pat(db, request.app.state.settings):
+            enqueue_delete_sync(db, identifier)
     return Response(status_code=204)
 
 
