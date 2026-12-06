@@ -234,11 +234,15 @@ function loadAllContent(rootDir) {
           .filter(Boolean)
       : [];
 
-    const primaryUrl = portraitVariants[0]?.url || resolveMemberAvatar(item.id, item.avatar, avatarsDir);
-    const altUrl = item.altAvatar ? resolveMemberAvatar(item.id, item.altAvatar, avatarsDir) : '';
     const extraFromList = Array.isArray(item.extraAvatars)
       ? item.extraAvatars.map((fn) => resolveMemberAvatar(item.id, String(fn).trim(), avatarsDir)).filter(Boolean)
       : [];
+    const primaryUrl =
+      portraitVariants[0]?.url ||
+      resolveMemberAvatar(item.id, item.avatar, avatarsDir) ||
+      extraFromList[0] ||
+      '';
+    const altUrl = item.altAvatar ? resolveMemberAvatar(item.id, item.altAvatar, avatarsDir) : '';
     const extraAvatarUrls = [altUrl, ...extraFromList].filter(
       (u, idx, arr) => u && u !== primaryUrl && arr.indexOf(u) === idx
     );

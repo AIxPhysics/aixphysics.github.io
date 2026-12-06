@@ -39,6 +39,12 @@ assert proc.stdout is not None
 for line in proc.stdout:
     sys.stderr.write(line)
     sys.stderr.flush()
+    lowered = line.lower()
+    if "tunnel not found" in lowered or "unauthorized: tunnel" in lowered:
+        sys.stderr.write("[tunnel-watcher] Quick tunnel expired on Cloudflare edge; exiting for auto-restart...\n")
+        sys.stderr.flush()
+        proc.terminate()
+        sys.exit(1)
     match = pattern.search(line)
     if match:
         url = match.group(0)

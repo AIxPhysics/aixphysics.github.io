@@ -212,6 +212,12 @@ def startup(engine, settings, now):
                 fields = yaml.safe_load(parts[1])
                 profile = Profile.model_validate({**fields, "bodyRaw": parts[2].strip()}).model_dump()
                 profile["highlights"] = fields.get("highlights", [])
+                extra_avatars = [
+                    found for raw in (fields.get("extraAvatars") or [])
+                    if (found := image_for(avatars, str(raw).strip()))
+                ]
+                if extra_avatars:
+                    profile["extraAvatars"] = extra_avatars
                 portraits = []
                 for variant in fields.get("portraits", []):
                     label, separator, name = variant.partition("|")

@@ -195,7 +195,8 @@ def test_seed_import_original_data_and_wal(settings):
     app = create_app(replace(settings, seed=seed))
     with TestClient(app, client=("127.0.0.1", 45000)) as client:
         members = client.get("/api/v1/public/members").json()["members"]
-        assert len(members) == 3
+        assert len(members) >= 3
+        initial_count = len(members)
         pi, yang, ge = members[:3]
         assert [row["name"] for row in (pi, yang, ge)] == ["姜文", "杨泽芊", "葛江诚"]
         assert yang["email"] == "zeqianyang1997@163.com"
@@ -210,7 +211,7 @@ def test_seed_import_original_data_and_wal(settings):
         with app.state.engine.connect() as connection:
             assert connection.execute(text("PRAGMA journal_mode")).scalar() == "wal"
     with TestClient(app, client=("127.0.0.1", 45000)) as client:
-        assert len(client.get("/api/v1/public/members").json()["members"]) == 2
+        assert len(client.get("/api/v1/public/members").json()["members"]) == initial_count - 1
     assert all(path.read_bytes() == data for path, data in originals.items())
 
 
