@@ -2,7 +2,7 @@
   "brand": "AI × PHYSICS",
   "labName": "西安电子科技大学 · 物理智能与智能汽车电子团队",
   "labSubtitle": "Xidian University · AI + Physics Research Initiative",
-  "apiBaseUrl": "https://weights-blake-stack-challenged.trycloudflare.com",
+  "apiBaseUrl": "https://intersection-authority-bookmarks-throughout.trycloudflare.com",
   "hero": {
     "eyebrow": "AI + PHYSICS RESEARCH INITIATIVE",
     "titleLine1": "以物理第一性原理",
@@ -12,9 +12,18 @@
     "video1080p": "/media/hero/hero-1080p.mp4",
     "poster": "/media/hero/hero-poster.jpg",
     "telemetry": [
-      { "label": "CORE PARADIGM", "value": "Physics-Informed AI" },
-      { "label": "DOMAINS", "value": "Vehicle · UAV · Embodied" },
-      { "label": "STREAM", "value": "3840 × 2160 UHD" }
+      {
+        "label": "CORE PARADIGM",
+        "value": "Physics-Informed AI"
+      },
+      {
+        "label": "DOMAINS",
+        "value": "Vehicle · UAV · Embodied"
+      },
+      {
+        "label": "STREAM",
+        "value": "3840 × 2160 UHD"
+      }
     ]
   },
   "pillars": [
@@ -24,7 +33,11 @@
       "title": "车载传感器多模态感知",
       "subtitle": "光学与电磁波先验驱动的全天候环境理解",
       "description": "融合固态激光雷达、4D 毫米波成像雷达、高动态环视相机与红外热成像，引入散射与传播物理模型，攻克雨雾雪、强眩光及高速遮挡等极端边缘场景下的三维高精感知。",
-      "tags": ["LiDAR + 4D Radar", "物理退化建模", "全天候 3D 占据网络"]
+      "tags": [
+        "LiDAR + 4D Radar",
+        "物理退化建模",
+        "全天候 3D 占据网络"
+      ]
     },
     {
       "id": "02",
@@ -32,7 +45,11 @@
       "title": "UAV 与车空地联合感知",
       "subtitle": "突破单车视距盲区的异构跨域协同",
       "description": "构建高空无人机（UAV）广域鸟瞰视场与地面智能车（UGV）近场高精视场的跨视角几何-语义对齐机制，实现低通信带宽约束下的时空同步、盲区穿透感知与协同轨迹规划。",
-      "tags": ["跨视角特征对齐", "超视距协同感知", "空地动态拓扑建图"]
+      "tags": [
+        "跨视角特征对齐",
+        "超视距协同感知",
+        "空地动态拓扑建图"
+      ]
     },
     {
       "id": "03",
@@ -40,7 +57,11 @@
       "title": "物理内嵌具身智能",
       "subtitle": "连接三维物理规律与闭环灵巧行动",
       "description": "将刚柔体接触力学、运动学约束与三维物理世界模型相结合，赋予移动操作机器人对真实物理材质、惯性与力交互的直觉理解，实现非结构化环境下的泛化操作与自主导航。",
-      "tags": ["三维物理世界模型", "力觉-视觉多模态", "灵巧交互与移动操作"]
+      "tags": [
+        "三维物理世界模型",
+        "力觉-视觉多模态",
+        "灵巧交互与移动操作"
+      ]
     }
   ],
   "joinUs": {
