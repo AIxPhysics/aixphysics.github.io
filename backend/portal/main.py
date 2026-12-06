@@ -17,7 +17,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from .admin import router as admin_router
 from .config import Settings
-from .content import MAX_AVATAR, MIME, member_view, new_files, startup
+from .content import MAX_AVATAR, MIME, member_sort_key, member_view, new_files, startup
 from .db import Config, Member, Submission, audit, make_engine, write_session
 from .schemas import FileName, Profile, PublicProfile
 from .security import APIError, NetworkBoundary, consume_captcha, issue_captcha, matches
@@ -84,7 +84,7 @@ def create_app(settings=None, clock=time.time):
         eff = effective_settings(engine, request.app.state.settings)
         base = eff.public_base or str(request.base_url).rstrip("/")
         with Session(engine) as db:
-            rows = db.scalars(select(Member).where(Member.is_active).order_by(Member.order, Member.id))
+            rows = sorted(db.scalars(select(Member).where(Member.is_active)), key=member_sort_key)
             members = [member_view(row, base) for row in rows]
             data = {"updatedAt": db.get(Config, 1).updated_at, "members": members}
         body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()

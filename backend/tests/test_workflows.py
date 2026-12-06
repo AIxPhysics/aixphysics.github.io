@@ -495,5 +495,26 @@ def test_member_toggle_edit_and_delete_sync_to_github(client, app, settings, now
         assert db.query(SyncJob).filter_by(committed=False).count() == 0
 
 
+def test_seniority_and_cohort_year_sorting(client):
+    assert login(client).status_code == 200
+    entries = [
+        {"id": "m-26", "name": "二六级硕", "role": "master", "title": "2026级硕士研究生", "order": 999},
+        {"id": "u-27", "name": "本科实习", "role": "undergrad", "title": "2027级本科生", "order": 999},
+        {"id": "m-25", "name": "二五级硕", "role": "master", "title": "2025 级硕士研究生", "order": 999},
+        {"id": "p-26", "name": "二六级博", "role": "phd", "title": "2026级博士研究生", "order": 999},
+        {"id": "p-24", "name": "二四级博", "role": "phd", "title": "24级直博生", "order": 999},
+        {"id": "pd-1", "name": "博后学者", "role": "postdoc", "title": "博士后研究员", "order": 999},
+        {"id": "al-1", "name": "毕业师兄", "role": "alumni", "title": "2022级校友", "order": 999},
+        {"id": "pin-1", "name": "手动置顶", "role": "master", "title": "2026级硕士研究生", "order": 10},
+    ]
+    for row in entries:
+        resp = client.post(f"{ADMIN}/members", json={**PROFILE, **row})
+        assert resp.status_code == 201, resp.text
+
+    pub_ids = [m["id"] for m in client.get("/api/v1/public/members").json()["members"]]
+    assert pub_ids == ["pin-1", "pd-1", "p-24", "p-26", "m-25", "m-26", "u-27", "al-1"]
+
+
+
 
 

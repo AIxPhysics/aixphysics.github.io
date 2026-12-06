@@ -190,6 +190,59 @@ function resolveMemberAvatar(memberSlug, explicitAvatar, avatarsDir) {
   return '';
 }
 
+const ROLE_SENIORITY = {
+  pi: 0,
+  copi: 1,
+  postdoc: 2,
+  phd: 3,
+  master: 4,
+  undergrad: 5,
+  alumni: 6,
+};
+
+const CN_GRADE_MAP = [
+  ['五', 5],
+  ['四', 4],
+  ['三', 3],
+  ['二', 2],
+  ['一', 1],
+];
+
+function extractCohortYear(title) {
+  const text = String(title || '').trim();
+  if (!text) return 9999;
+  const m4 = text.match(/(?<!\d)((?:19|20)\d{2})(?!\d)/);
+  if (m4) return Number(m4[1]);
+  const m2 = text.match(/(?<!\d)(\d{2})\s*[级届]/);
+  if (m2) return 2000 + Number(m2[1]);
+  for (const [cn, num] of CN_GRADE_MAP) {
+    if (new RegExp(`[博研硕本大]\\s*${cn}`).test(text)) {
+      return 3000 - num;
+    }
+  }
+  return 9999;
+}
+
+function compareMembers(a, b) {
+  const orderA = typeof a.order === 'number' ? a.order : 999;
+  const orderB = typeof b.order === 'number' ? b.order : 999;
+  if (orderA !== orderB) return orderA - orderB;
+
+  const roleA = ROLE_SENIORITY[a.role] ?? 99;
+  const roleB = ROLE_SENIORITY[b.role] ?? 99;
+  if (roleA !== roleB) return roleA - roleB;
+
+  const yearA = extractCohortYear(a.title);
+  const yearB = extractCohortYear(b.title);
+  if (yearA !== yearB) return yearA - yearB;
+
+  const photoA = a.avatarUrl ? 0 : 1;
+  const photoB = b.avatarUrl ? 0 : 1;
+  if (photoA !== photoB) return photoA - photoB;
+
+  return String(a.id).localeCompare(String(b.id));
+}
+
 function loadCollection(dirPath, extraMapper = (item) => item) {
   if (!fs.existsSync(dirPath)) return [];
   const files = fs.readdirSync(dirPath).filter((f) => f.endsWith('.md') && !f.startsWith('_'));
@@ -254,7 +307,9 @@ function loadAllContent(rootDir) {
       extraAvatarUrls,
       portraitVariants,
     };
-  }).filter((m) => m.isActive !== false);
+  })
+    .filter((m) => m.isActive !== false)
+    .sort(compareMembers);
 
   return {
     site,

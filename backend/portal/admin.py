@@ -8,8 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from .content import (MIME, apply_member, member_view, new_files, normalize_avatar, remove_pending,
-                      submission_view, validate_references)
+from .content import (MIME, apply_member, member_sort_key, member_view, new_files, normalize_avatar,
+                      remove_pending, submission_view, validate_references)
 from .db import Audit, Config, LinkConfig, Member, Submission, audit, touch_members, write_session
 from .schemas import (AdminProfile, FileName, InviteChange, LinkConfigUpdate, Login,
                       MemberCreate, MemberId, PasswordChange, Profile, ReviewProfile)
@@ -366,8 +366,8 @@ def admin_data(member):
 def list_members(request: Request, _actor: Admin):
     engine, _, _, _ = resources(request)
     with Session(engine) as db:
-        result = [member_view(row, admin=True) for row in
-                  db.scalars(select(Member).order_by(Member.order, Member.id))]
+        rows = sorted(db.scalars(select(Member)), key=member_sort_key)
+        result = [member_view(row, admin=True) for row in rows]
     return JSONResponse({"members": result}, headers=NO_STORE)
 
 

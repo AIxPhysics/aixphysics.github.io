@@ -98,6 +98,54 @@ def remove_pending(path):
         logging.getLogger(__name__).warning("无法清理文件 %s", path.name)
 
 
+ROLE_SENIORITY = {
+    "pi": 0,
+    "copi": 1,
+    "postdoc": 2,
+    "phd": 3,
+    "master": 4,
+    "undergrad": 5,
+    "alumni": 6,
+}
+YEAR_4_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+YEAR_2_RE = re.compile(r"(?<!\d)(\d{2})\s*[级届]")
+CN_GRADE_MAP = (("五", 5), ("四", 4), ("三", 3), ("二", 2), ("一", 1))
+
+
+def extract_cohort_year(title: str | None) -> int:
+    text = (title or "").strip()
+    if not text:
+        return 9999
+    m4 = YEAR_4_RE.search(text)
+    if m4:
+        return int(m4.group(1))
+    m2 = YEAR_2_RE.search(text)
+    if m2:
+        return 2000 + int(m2.group(1))
+    for cn_num, num in CN_GRADE_MAP:
+        if re.search(rf"[博研硕本大]\s*{cn_num}", text):
+            return 3000 - num
+    return 9999
+
+
+def member_sort_key(member) -> tuple:
+    role = member.profile.get("role", "")
+    title = member.profile.get("title", "")
+    has_photo = bool(
+        member.avatar
+        or member.alt_avatar
+        or (member.profile.get("extraAvatars") or [])
+        or member.portraits
+    )
+    return (
+        int(member.order if member.order is not None else 999),
+        ROLE_SENIORITY.get(role, 99),
+        extract_cohort_year(title),
+        0 if has_photo else 1,
+        str(member.id),
+    )
+
+
 def avatar_url(filename, base=""):
     return base + PUBLIC_FILES + quote(filename) if filename else ""
 

@@ -49,6 +49,59 @@ const staticMembersById = Object.fromEntries(
   (initialLabData.members || []).map((m) => [m.id, m])
 );
 
+const ROLE_SENIORITY = {
+  pi: 0,
+  copi: 1,
+  postdoc: 2,
+  phd: 3,
+  master: 4,
+  undergrad: 5,
+  alumni: 6,
+};
+
+const CN_GRADE_MAP = [
+  ['五', 5],
+  ['四', 4],
+  ['三', 3],
+  ['二', 2],
+  ['一', 1],
+];
+
+function extractCohortYear(title) {
+  const text = String(title || '').trim();
+  if (!text) return 9999;
+  const m4 = text.match(/(?<!\d)((?:19|20)\d{2})(?!\d)/);
+  if (m4) return Number(m4[1]);
+  const m2 = text.match(/(?<!\d)(\d{2})\s*[级届]/);
+  if (m2) return 2000 + Number(m2[1]);
+  for (const [cn, num] of CN_GRADE_MAP) {
+    if (new RegExp(`[博研硕本大]\\s*${cn}`).test(text)) {
+      return 3000 - num;
+    }
+  }
+  return 9999;
+}
+
+function compareMembers(a, b) {
+  const orderA = typeof a.order === 'number' ? a.order : 999;
+  const orderB = typeof b.order === 'number' ? b.order : 999;
+  if (orderA !== orderB) return orderA - orderB;
+
+  const roleA = ROLE_SENIORITY[a.role] ?? 99;
+  const roleB = ROLE_SENIORITY[b.role] ?? 99;
+  if (roleA !== roleB) return roleA - roleB;
+
+  const yearA = extractCohortYear(a.title);
+  const yearB = extractCohortYear(b.title);
+  if (yearA !== yearB) return yearA - yearB;
+
+  const photoA = a.avatarUrl ? 0 : 1;
+  const photoB = b.avatarUrl ? 0 : 1;
+  if (photoA !== photoB) return photoA - photoB;
+
+  return String(a.id).localeCompare(String(b.id));
+}
+
 // 启动第 0 毫秒优先读取本地缓存的上一次真实后端名单，彻底消除刷新时先闪旧静态快照再跳变的问题
 try {
   const rawCached = localStorage.getItem(MEMBERS_CACHE_KEY);
@@ -79,7 +132,7 @@ try {
           }
         }
       }
-      hydrated.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || String(a.id).localeCompare(String(b.id), 'zh-CN'));
+      hydrated.sort(compareMembers);
       labData = { ...initialLabData, members: hydrated };
       lastBackendUpdatedAt = Number(parsedCache.updatedAt || 0);
     }
@@ -422,7 +475,7 @@ function buildGalleryHtml() {
 
   const piList = members.filter((m) => m.role === 'pi');
   const copiList = members.filter((m) => m.role === 'copi');
-  const regularMembers = members.filter((m) => m.role !== 'pi' && m.role !== 'copi');
+  const regularMembers = members.filter((m) => m.role !== 'pi' && m.role !== 'copi').sort(compareMembers);
   const filteredMembers = getFilteredMembers(regularMembers);
 
   const countPhd = regularMembers.filter((m) => m.role === 'postdoc' || m.role === 'phd').length;
@@ -890,8 +943,8 @@ function buildGalleryHtml() {
             </select>
           </div>
           <div class="kit-item">
-            <label>年级 / 职称头衔</label>
-            <input name="title" maxlength="80" placeholder="例如：2026 级硕士研究生" />
+            <label>入学年级 / 职称头衔（自动按资历排序）</label>
+            <input name="title" maxlength="80" placeholder="例如：2025 级硕士研究生 / 2024 级博士研究生" />
           </div>
           <div class="kit-photo-workbench" id="kitPhotoWorkbench">
             <div class="kit-photo-slots">
@@ -2370,6 +2423,7 @@ async function syncApprovedMembersFromBackend(silentCheck = false) {
           : [],
       };
     });
+    normalized.sort(compareMembers);
     const changed = JSON.stringify(normalized) !== JSON.stringify(labData.members);
     labData = { ...labData, members: normalized };
     try {
