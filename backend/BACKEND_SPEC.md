@@ -20,7 +20,7 @@
      - `POST /api/v1/submissions`
      - `GET /api/v1/public/members`
      - `GET /api/v1/files/public/{filename}`
-   - 配置严格 `CORS_ORIGINS`（默认包含 `https://mrjq-huang.github.io`、`http://localhost:5173`、`http://127.0.0.1:5173`）。
+   - 配置严格 `CORS_ORIGINS`（默认包含 `https://aixphysics.github.io`、`https://mrjq-huang.github.io`、`http://localhost:5173`、`http://127.0.0.1:5173`）。
 
 ---
 
@@ -108,11 +108,11 @@ ADMIN_USERNAME=admin
 ADMIN_INITIAL_PASSWORD=ChangeMe_Xidian_2026!
 INITIAL_INVITE_CODE=XDU-AI-2026
 ADMIN_ALLOWED_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
-CORS_ORIGINS=https://mrjq-huang.github.io,http://localhost:5173,http://127.0.0.1:5173
+CORS_ORIGINS=https://aixphysics.github.io,https://mrjq-huang.github.io,http://localhost:5173,http://127.0.0.1:5173
 PUBLIC_BASE_URL=http://<server-zerotier-or-public-host>:8787
 DATABASE_URL=sqlite:///./storage/portal.db
 # 可选：审批通过后自动同步归档至 GitHub 仓库触发静态站更新
-GITHUB_REPO=MrJQ-Huang/AI-Physics-homepage
+GITHUB_REPO=AIxPhysics/aixphysics.github.io
 GITHUB_BRANCH=main
 GITHUB_PAT=
 ```

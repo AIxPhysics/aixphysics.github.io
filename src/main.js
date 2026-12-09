@@ -33,7 +33,7 @@ const DRAFT_STORAGE_KEY = 'ai_physics_submission_draft_v2';
 const MEMBERS_CACHE_KEY = 'ai_physics_cached_members_v1';
 const RUNTIME_API_KEY = 'ai_physics_runtime_api_base';
 const REMOTE_SITE_JSON_URL =
-  'https://raw.githubusercontent.com/MrJQ-Huang/AI-Physics-homepage/main/01-content/site.json';
+  'https://raw.githubusercontent.com/AIxPhysics/aixphysics.github.io/main/01-content/site.json';
 
 let runtimeApiBaseOverride = '';
 try {

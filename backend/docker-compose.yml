@@ -9,9 +9,9 @@ services:
       ADMIN_INITIAL_PASSWORD: "${ADMIN_INITIAL_PASSWORD:?请设置初始密码}"
       INITIAL_INVITE_CODE: "${INITIAL_INVITE_CODE:?请设置初始提交口令}"
       ADMIN_ALLOWED_CIDRS: "${ADMIN_ALLOWED_CIDRS:-127.0.0.1/32,::1/128,10.53.86.0/24}"
-      CORS_ORIGINS: "${CORS_ORIGINS:-https://mrjq-huang.github.io,http://localhost:5173,http://127.0.0.1:5173}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-https://aixphysics.github.io,https://mrjq-huang.github.io,http://localhost:5173,http://127.0.0.1:5173}"
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://10.53.86.75:8787}"
-      GITHUB_REPO: "${GITHUB_REPO:-MrJQ-Huang/AI-Physics-homepage}"
+      GITHUB_REPO: "${GITHUB_REPO:-AIxPhysics/aixphysics.github.io}"
       GITHUB_BRANCH: "${GITHUB_BRANCH:-main}"
       GITHUB_PAT: "${GITHUB_PAT:-}"
       STORAGE_DIR: /app/storage

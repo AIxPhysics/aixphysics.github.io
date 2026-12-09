@@ -1018,8 +1018,8 @@ function renderLinkTab(panel) {
     form,
     "frontendPortalUrl",
     "公开静态门户地址",
-    r.frontendPortalUrl || "https://mrjq-huang.github.io/AI-Physics-homepage/",
-    { placeholder: "https://mrjq-huang.github.io/AI-Physics-homepage/", max: 300 }
+    r.frontendPortalUrl || "https://aixphysics.github.io/",
+    { placeholder: "https://aixphysics.github.io/", max: 300 }
   );
   const patInput = createLabeledInput(
     form,

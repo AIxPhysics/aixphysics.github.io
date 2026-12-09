@@ -94,7 +94,7 @@ class LinkConfigUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     publicBaseUrl: str = Field(default="", max_length=300)
     frontendPortalUrl: str = Field(
-        default="https://mrjq-huang.github.io/AI-Physics-homepage/", max_length=300
+        default="https://aixphysics.github.io/", max_length=300
     )
     githubPat: str | None = Field(default=None, max_length=300)
 

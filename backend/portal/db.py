@@ -86,7 +86,7 @@ class LinkConfig(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     public_base_override: Mapped[str] = mapped_column(Text, default="")
     frontend_portal_url: Mapped[str] = mapped_column(
-        Text, default="https://mrjq-huang.github.io/AI-Physics-homepage/"
+        Text, default="https://aixphysics.github.io/"
     )
     github_pat_override: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[int] = mapped_column(default=0)

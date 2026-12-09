@@ -78,7 +78,7 @@ try {
     $lines = @(Get-Content -LiteralPath $credentials)
     $lines += @("ADMIN_BIND_IP=$Server", "ADMIN_ALLOWED_CIDRS=$AdminCidrs",
         "PUBLIC_BASE_URL=$baseUrl", 'APP_ENV=production',
-        'CORS_ORIGINS=https://mrjq-huang.github.io,http://localhost:5173,http://127.0.0.1:5173')
+        'CORS_ORIGINS=https://aixphysics.github.io,https://mrjq-huang.github.io,http://localhost:5173,http://127.0.0.1:5173')
     if ($PublicBaseUrl) {
         if ($env:TUNNEL_TOKEN -notmatch '^[A-Za-z0-9_+/=-]+$') {
             throw '请在当前 PowerShell 环境设置命名隧道的 TUNNEL_TOKEN'
@@ -143,7 +143,7 @@ docker compose ps
             catch { if (!$_.Exception.Response) { throw }; $status = [int]$_.Exception.Response.StatusCode }
             if ($status -ne 404) { throw "公开平面隔离检查失败 $path HTTP $status" }
         }
-        $origin = 'https://mrjq-huang.github.io'
+        $origin = 'https://aixphysics.github.io'
         $members = Invoke-WebRequest -Uri "$PublicBaseUrl/api/v1/public/members" -UseBasicParsing -TimeoutSec 20 -Headers @{Origin = $origin}
         if ($members.Headers['Access-Control-Allow-Origin'] -ne $origin) { throw 'GitHub Pages CORS 检查失败' }
         Invoke-RestMethod -Uri "$PublicBaseUrl/api/v1/captcha" -TimeoutSec 20 | Out-Null

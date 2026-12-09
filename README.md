@@ -7,7 +7,7 @@
 ## 一、 目录结构
 
 ```text
-AI-Physics-homepage/
+aixphysics.github.io/
 ├── 01-content/                  # 【日常内容维护目录】所有人只改这里！
 │   ├── site.json                # 实验室名称、首屏标语、三大研究方向、地址与联系邮箱
 │   ├── members/                 # 团队成员独立档案夹（每人一份 .md）

@@ -8,7 +8,7 @@ from .conftest import ADMIN, challenge, login, submit
 
 def test_health_cors_and_etag(client):
     assert client.get("/api/v1/health").json() == {"status": "ok", "version": "1.0.0"}
-    for origin in ["https://mrjq-huang.github.io", "http://localhost:5173", "http://127.0.0.1:5173"]:
+    for origin in ["https://aixphysics.github.io", "https://mrjq-huang.github.io", "http://localhost:5173", "http://127.0.0.1:5173"]:
         headers = {"Origin": origin}
         response = client.get("/api/v1/public/members", headers=headers)
         assert response.headers["access-control-allow-origin"] == origin
@@ -17,7 +17,7 @@ def test_health_cors_and_etag(client):
         assert cached.status_code == 304 and cached.content == b""
     assert "access-control-allow-origin" not in client.get(
         "/api/v1/health", headers={"Origin": "https://unapproved.invalid"}).headers
-    preflight = {"Origin": "https://mrjq-huang.github.io", "Access-Control-Request-Method": "POST"}
+    preflight = {"Origin": "https://aixphysics.github.io", "Access-Control-Request-Method": "POST"}
     assert client.options("/api/v1/submissions", headers=preflight).status_code == 200
     assert client.options("/admin", headers={**preflight, "CF-Connecting-IP": "203.0.113.1"}).status_code == 404
 

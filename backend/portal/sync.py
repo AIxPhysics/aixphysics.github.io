@@ -204,7 +204,7 @@ def get_or_init_link_config(db: Session, settings):
         row = LinkConfig(
             id=1,
             public_base_override="",
-            frontend_portal_url="https://mrjq-huang.github.io/AI-Physics-homepage/",
+            frontend_portal_url="https://aixphysics.github.io/",
             github_pat_override="",
             updated_at=0,
         )
@@ -272,7 +272,7 @@ def inspect_link_status(engine, settings, probe: bool = True) -> dict:
     with Session(engine) as db:
         row = db.get(LinkConfig, 1)
         pub_override = row.public_base_override if row else ""
-        portal_url = row.frontend_portal_url if (row and row.frontend_portal_url) else "https://mrjq-huang.github.io/AI-Physics-homepage/"
+        portal_url = row.frontend_portal_url if (row and row.frontend_portal_url) else "https://aixphysics.github.io/"
         pat_override = row.github_pat_override if row else ""
         pending_subs = db.scalar(select(func.count()).select_from(Submission).where(Submission.status == "pending")) or 0
         active_members = db.scalar(select(func.count()).select_from(Member).where(Member.is_active)) or 0

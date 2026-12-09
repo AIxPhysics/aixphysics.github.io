@@ -79,7 +79,7 @@ def test_admin_network_boundary_and_cors(env):
         for path in ("/admin", "/admin/assets/admin.js", ADMIN + "/settings"):
             assert client.get(path, headers={"X-Forwarded-For": "10.53.86.1"}).status_code == 404
         assert client.get(BASE + "/health").json() == {"status": "ok", "version": "1.0.0"}
-        headers = {"Origin": "https://mrjq-huang.github.io", "Access-Control-Request-Method": "POST",
+        headers = {"Origin": "https://aixphysics.github.io", "Access-Control-Request-Method": "POST",
                    "Access-Control-Request-Headers": "Content-Type"}
         assert client.options(BASE + "/submissions", headers=headers).headers["access-control-allow-origin"] == headers["Origin"]
         assert client.options(BASE + "/submissions", headers={**headers, "Origin": "https://other.test"}).status_code == 400
@@ -99,7 +99,7 @@ def test_public_listener_only_exposes_allowed_routes(env):
         assert client.post(BASE + "/health").status_code == 404
         assert client.get(BASE + "/health").status_code == 200
         assert client.get(BASE + "/public/members").status_code == 200
-        headers = {"Origin": "https://mrjq-huang.github.io", "Access-Control-Request-Method": "POST"}
+        headers = {"Origin": "https://aixphysics.github.io", "Access-Control-Request-Method": "POST"}
         assert client.options(BASE + "/submissions", headers=headers).status_code == 200
         for _ in range(15):
             assert client.get(BASE + "/captcha", headers={"CF-Connecting-IP": "203.0.113.21"}).status_code == 200

@@ -233,7 +233,7 @@ def test_link_status_override_and_frontend_github_sync(client, monkeypatch):
     # 非法带路径 URL 校验拦截
     assert client.put(ADMIN + "/link-config", json={
         "publicBaseUrl": "https://api.fixed-domain.cn/subpath",
-        "frontendPortalUrl": "https://mrjq-huang.github.io/AI-Physics-homepage/",
+        "frontendPortalUrl": "https://aixphysics.github.io/",
     }).status_code == 422
 
     # 模拟探测：先返回旧隧道导致 mismatch，随后一键推送同步至 GitHub
@@ -253,7 +253,7 @@ def test_link_status_override_and_frontend_github_sync(client, monkeypatch):
 
     updated_cfg = client.put(ADMIN + "/link-config", json={
         "publicBaseUrl": "https://api.fixed-domain.cn",
-        "frontendPortalUrl": "https://mrjq-huang.github.io/AI-Physics-homepage/",
+        "frontendPortalUrl": "https://aixphysics.github.io/",
         "githubPat": "ghp_test_token_123",
     })
     assert updated_cfg.status_code == 200
@@ -342,7 +342,7 @@ def test_tunnel_auto_heal_and_offline_emergency_import(client, app, settings, no
     # 先配置 PAT 且保持临时隧道模式
     assert client.put(ADMIN + "/link-config", json={
         "publicBaseUrl": "https://old-dead.trycloudflare.com",
-        "frontendPortalUrl": "https://mrjq-huang.github.io/AI-Physics-homepage/",
+        "frontendPortalUrl": "https://aixphysics.github.io/",
         "githubPat": "ghp_auto_heal_pat",
     }).status_code == 200
 
@@ -362,7 +362,7 @@ def test_tunnel_auto_heal_and_offline_emergency_import(client, app, settings, no
     # 3. 若管理员已锁定自定义固定域名，临时隧道文件绝不会覆盖固定域名
     assert client.put(ADMIN + "/link-config", json={
         "publicBaseUrl": "https://api.permanent-lab.cn",
-        "frontendPortalUrl": "https://mrjq-huang.github.io/AI-Physics-homepage/",
+        "frontendPortalUrl": "https://aixphysics.github.io/",
     }).status_code == 200
     (tunnel_dir / "current_url.txt").write_text("https://another-random-url.trycloudflare.com\n", encoding="utf-8")
     assert sync.reconcile_tunnel_url(app.state.engine, settings, lambda: now[0]) is None
