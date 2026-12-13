@@ -184,9 +184,15 @@ def reconcile_tunnel_url(engine, settings, clock) -> str | None:
 
 
 async def sync_loop(engine, settings, clock, stopped):
+    from .tunnel_retry import retry_pending_tunnel
+
+    next_retry = 0.0
     while not stopped.is_set():
         try:
             await asyncio.to_thread(reconcile_tunnel_url, engine, settings, clock)
+            if time.monotonic() >= next_retry:
+                next_retry = time.monotonic() + 120
+                await asyncio.to_thread(retry_pending_tunnel, engine, settings, clock)
             eff = effective_settings(engine, settings)
             if eff.github_pat:
                 await asyncio.to_thread(run_one, engine, eff, clock)
@@ -359,14 +365,17 @@ def push_api_url_to_github(engine, settings, now, ip: str, actor: str) -> dict:
     commit_info = github(eff, "GET", "commits/" + head)
     base_tree = commit_info["tree"]["sha"]
 
-    # 读取远端当前 01-content/site.json 内容
-    contents_url = f"https://api.github.com/repos/{eff.github_repo}/contents/01-content/site.json?ref={branch}"
+    # Read the exact revision used as the parent of the non-forced update.
+    contents_url = f"https://api.github.com/repos/{eff.github_repo}/contents/01-content/site.json?ref={head}"
     _, file_meta, _ = probe_url_json(contents_url, {
         "Authorization": f"Bearer {eff.github_pat}",
         "Accept": "application/vnd.github+json",
     })
     site_obj = json.loads(base64.b64decode(file_meta["content"]).decode("utf-8"))
     old_url = site_obj.get("apiBaseUrl", "")
+    automatic = actor in {"auto-healer", "tunnel-retry"}
+    if automatic and old_url and not QUICK_TUNNEL_RE.fullmatch(old_url.rstrip("/")):
+        raise ValueError("自动同步不能覆盖前端手动配置的固定域名")
     site_obj["apiBaseUrl"] = eff.public_base
     new_text = json.dumps(site_obj, ensure_ascii=False, indent=2) + "\n"
 
@@ -383,6 +392,9 @@ def push_api_url_to_github(engine, settings, now, ip: str, actor: str) -> dict:
             "parents": [head],
         })
         commit_sha = new_commit["sha"]
+        if automatic and (read_auto_tunnel_url(settings) != eff.public_base
+                          or effective_settings(engine, settings).public_base != eff.public_base):
+            raise ValueError("隧道地址已变化，跳过旧地址的发布")
         github(eff, "PATCH", "refs/heads/" + branch, {"sha": commit_sha, "force": False})
 
     with write_session(engine) as db:
